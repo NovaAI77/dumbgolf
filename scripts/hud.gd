@@ -83,7 +83,7 @@ func _draw() -> void:
 
 	# controls
 	if st == game.State.AIM:
-		_text(Vector2(0, 48), "A/D aim (Shift = fine)   W/S club   B or 1-8 ball   Z zoom   C camera   Space swing   R restart", 20, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, sz.x, 6)
+		_text(Vector2(0, 48), "A/D aim (Shift = fine)   W/S club   B or 1-2 ball   Z zoom   C camera   Space swing   R restart", 20, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, sz.x, 6)
 
 	# spin control while the ball is in the air
 	if st == game.State.FLIGHT and not game.rolling and not game.landed and not putting:
@@ -142,7 +142,7 @@ func _draw_balls(r: Rect2) -> void:
 	var b: Dictionary = Balls.LIST[game.kind]
 	for i in Balls.LIST.size():
 		var on: bool = i == game.kind
-		var c := r.position + Vector2(40 + i * 48.5, 40)
+		var c := r.position + Vector2(44 + i * 62, 40)
 		var rad := 23.0 if on else 17.0
 		draw_circle(c, rad, Balls.LIST[i]["color"])
 		draw_arc(c, rad, 0, TAU, 32, RED if on else INK, 5.0 if on else 3.0, true)

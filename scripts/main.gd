@@ -35,12 +35,10 @@ var ball_face: Node3D
 var ball_faces: Array[Node3D] = []
 var kind := 0                 # which ball from Balls.LIST
 var trick_ready := false      # one trick per shot
-var glide_t := 0.0
 var zero_g := 0.0
 var bite := false             # Tit- will grab and spin back when it lands
 var pads := 0                  # springy bounces left this shot
 var boosted := false
-var skips := 0                # water skips left (Floaty)
 var marker: Node3D
 var arc: MultiMeshInstance3D
 var tracer: MeshInstance3D
@@ -357,9 +355,7 @@ func _build_ball() -> void:
 	ball = Node3D.new()
 	add_child(ball)
 	for b in Balls.LIST:
-		var own := "res://models/ball_%s.glb" % b["id"]
-		var has_own := ResourceLoader.exists(own)
-		var f := _ball_model(own if has_own else "res://models/ball.glb", Color.WHITE if has_own else b["color"] as Color)
+		var f := _ball_model("res://models/ball_%s.glb" % b["id"], Color.WHITE)
 		f.visible = false
 		add_child(f)
 		ball_faces.append(f)
@@ -439,37 +435,11 @@ func _trick() -> void:
 	_burst(ball_pos, b["color"], 24, 5.0, 0.05)
 	shake = maxf(shake, 0.06)
 	match String(b["id"]):
-		"screamer":
-			ball_vel += shot_dir * 13.0 + Vector3.UP * 5.0
-		"boinger":
-			rolling = false
-			ball_vel = Vector3(ball_vel.x, maxf(ball_vel.y, 0.0) + 13.0, ball_vel.z) + shot_dir * 2.0
-		"boomer":
-			rolling = false
-			ball_pos.y += 0.1
-			var keep := maxf(Vector2(ball_vel.x, ball_vel.z).length(), 12.0)
-			ball_vel = shot_dir.rotated(Vector3.UP, randf_range(-0.22, 0.22)) * maxf(keep * 0.72, 20.0) + Vector3.UP * 12.0
-			_burst(ball_pos, Color(1.0, 0.55, 0.08), 50, 11.0, 0.14)
-			_burst(ball_pos, Color(0.12, 0.10, 0.10), 40, 7.0, 0.18)
-			shake = 0.3
-		"dizzy":
-			var to_pin := course.pin - ball_pos
-			var want := atan2(-to_pin.x, -to_pin.z)
-			var now := atan2(-ball_vel.x, -ball_vel.z)
-			ball_vel = ball_vel.rotated(Vector3.UP, clampf(angle_difference(now, want), -0.7, 0.7))
-			spin_s = 0.0
-		"gummy":
-			ball_vel = Vector3(ball_vel.x * 0.04, -30.0, ball_vel.z * 0.04)
-			spin_b = 0.0
-			spin_s = 0.0
 		"classic":
 			bite = true
 			spin_s = 0.0
 		"earth":
 			zero_g = 0.9
-		"floaty":
-			glide_t = 1.3
-			ball_vel.y = maxf(ball_vel.y, 1.5)
 	if not landed:
 		_park_land_cam()
 
@@ -786,12 +756,10 @@ func _launch(err: float) -> void:
 	flight_t = 0.0
 	landed = false
 	trick_ready = club != PUTTER
-	glide_t = 0.0
 	zero_g = 0.0
 	bite = false
 	pads = 5
 	boosted = false
-	skips = 3 if Balls.LIST[kind]["id"] == "floaty" else 0
 	tee_cam = ball_pos - _dir() * 5.8 + _right() * 0.9 + Vector3(0, 2.3, 0)
 	shot_dir = _dir()
 	tracer_pts = PackedVector3Array([ball_pos])
@@ -869,9 +837,6 @@ func _step(dt: float) -> void:
 	if zero_g > 0.0:
 		# Earth switches its gravity off and sails dead straight
 		zero_g -= dt
-	if glide_t > 0.0:
-		glide_t -= dt
-		grav = G * 0.35 if ball_vel.y < 0.0 else G * 0.7
 	if zero_g <= 0.0:
 		ball_vel += (Vector3(0, -grav, 0) - KD * rel.length() * rel + _magnus(ball_vel, spin_b, spin_s)) * dt
 	spin_b *= 1.0 - 0.05 * dt
@@ -891,16 +856,6 @@ func _step(dt: float) -> void:
 				_say(course.obstacle_names[i], 1.5)
 				break
 	var h := course.height(ball_pos.x, ball_pos.z)
-	if course.in_water(ball_pos) and skips > 0 and Vector2(ball_vel.x, ball_vel.z).length() > 5.0:
-		# Floaty skims off the surface like a flat stone
-		skips -= 1
-		ball_pos.y = course.water_level(ball_pos.x, ball_pos.z) + BALL_R
-		ball_vel = Vector3(ball_vel.x * 0.85, absf(ball_vel.y) * 0.45 + 2.5, ball_vel.z * 0.85)
-		_burst(ball_pos, _surf_color(Course.Surf.WATER), 30, 5.0, 0.07)
-		_say("Skip!", 0.7)
-		if _flow > 0:
-			print("SKIP")
-		return
 	if course.in_water(ball_pos):
 		_burst(ball_pos, _surf_color(Course.Surf.WATER), 60, 9.0, 0.09)
 		_hazard("Splash!  +1 stroke")

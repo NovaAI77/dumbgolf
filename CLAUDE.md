@@ -6,7 +6,7 @@ Claude Code reads this file automatically when the folder is opened. Keep it up 
 
 A golf game in **Godot 4.6.1**: Tiger Woods-style play from behind the golfer, in a Borderlands-style comic wasteland
 with green fairways, rough and greens. Cartoonish, but not too cartoonish. The golfer is a robot who leans over the
-ball while aiming, then spins his whole top half to hit it. The ball screams.
+ball while aiming, then spins his whole top half to hit it. Two balls to pick from, each with a trick in the air.
 
 - Targets: **Windows and Linux desktop**. The web version is paused; don't spend time on it unless asked.
 - One playable hole so far (par 4, 317 yards).
@@ -40,7 +40,7 @@ Test switches, after `--` (all read in `scripts/main.gd`):
 |---|---|
 | `--shot=PATH.png` | saves one picture at address, then quits; add `--fixed-fps 60` before the `--` |
 | `--shot=PATH --flow=240,430` | plays a full-power drive and saves `PATH_240.png` and so on at those frames; wind is off |
-| `--ball=0..7`, `--trick=FRAME` | picks a ball; uses its trick at that frame |
+| `--ball=0..1`, `--trick=FRAME` | picks a ball; uses its trick at that frame |
 | `--club=0..7` | picks a club, driver to putter |
 | `--cam=0..3`, `--at=X,Z`, `--aim=RADIANS` | flight camera; start position; aim offset from the flag |
 | `--paint=5..10` | test: plays the fairway as another ground; 99 lays them all out in strips |
@@ -55,23 +55,24 @@ With `--flow`, the game also prints where the ball stopped, which is the quick w
 | `scripts/main.gd` | game flow, input, swing meter, ball physics, tricks, cameras, motion blur, lighting |
 | `scripts/course.gd` | reads the sculpted land, then adds the comic look, water, scenery and buttes. Answers height, slope and surface for the ball |
 | `scripts/golfer.gd` | the robot: stance, two-handed grip (arm positions are calculated), lean, spin, club |
-| `scripts/balls.gd` | the eight balls: names, numbers, colours, tricks |
+| `scripts/balls.gd` | the two balls: names, numbers, colours, tricks |
 | `scripts/hud.gd` | everything on screen, drawn in code |
 | `shaders/` | comic lighting (`toon_light.gdshaderinc`), ink outlines (`ink`), ground, sky, blur and so on |
 | `addons/terrain_3d/` | Terrain3D 1.1.0 plugin (MIT) |
 | `courses/hole1/hole1.tscn` | hole 1's land: sculpt and paint it in the editor, save, press F5. The `Tee` and `Flag` markers can be moved |
 | `tools/` | one-off helpers: robot re-skinning, model shrinker |
 
-Controls: A/D aim (Shift = fine), W/S club, 1-8 or B ball, Z or right-click zoom, C camera, Space or click to swing
+Controls: A/D aim (Shift = fine), W/S club, 1-2 or B ball, Z or right-click zoom, C camera, Space or click to swing
 (three presses) and for the trick in the air, W/A/S/D in the air for spin, R restart, F11 window, Esc quit.
 Gamepad works too; see `_setup_input()`.
 
 ## Adding a ball model
 
-1. Save it as `models/ball_<id>.glb`. The ids are `screamer`, `boinger`, `boomer`, `dizzy`, `gummy`, `floaty`,
-   `classic` (the "Tit-" ball) and `earth`. The last two have their real models; the other six still use the tinted one.
-2. That's all the code needs. Size doesn't matter. The face should point along +Z.
-3. Without its own file, a ball uses a tinted `models/ball.glb`. That model is only a front half, so the code adds a back.
+1. Save it as `models/ball_<id>.glb`. It should be a full round ball. Size doesn't matter; the front faces +Z.
+2. Add a line for it to `LIST` in `scripts/balls.gd`, and its trick to `_trick()` in `main.gd`.
+
+The balls are `classic` (the plain "Tit-" one) and `earth`. The owner had the other six (Screamer, Boinger, Boomer,
+Dizzy, Gummy, Floaty) removed; commit 58e6dc4 still has them.
 
 Meshy files can have a million triangles. Shrink them to about 30,000 with
 `python tools/shrink_model.py in.glb out.glb 30000` (needs `pip install bpy`), or in Blender with the Decimate modifier.
@@ -115,9 +116,9 @@ Only land inside x -160..160, z -340..60 is played. The game does not show hand-
 
 ## Next jobs
 
-1. Swap in the owner's ball models as they arrive.
+1. Add the owner's ball models as they arrive.
 2. Show models placed by hand in `hole1.tscn` in the game, with collisions.
 3. Better scenery models (rocks, dead trees, bushes, wrecks). The code-made ones are the weakest part of the look.
 4. More holes with a gimmick: canyon jump, shipwreck shortcut, mesa green, junkyard. Then a 3-hole round with a scorecard.
-5. Sound: there is none yet. The owner makes sounds in ElevenLabs (screams, club hits, wind).
+5. Sound: there is none yet. The owner makes sounds in ElevenLabs (club hits, wind).
 6. A proper putter model; he putts with the iron.
