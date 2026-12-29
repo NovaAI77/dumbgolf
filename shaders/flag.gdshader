@@ -8,6 +8,9 @@ void vertex() {
 }
 
 void fragment() {
-	ALBEDO = vec3(0.85, 0.04, 0.03);
-	ROUGHNESS = 0.7;
+	ALBEDO = vec3(0.92, 0.10, 0.04);
+	ROUGHNESS = 1.0;
+	SPECULAR = 0.0;
 }
+
+#include "res://shaders/toon_light.gdshaderinc"

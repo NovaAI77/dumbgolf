@@ -1,16 +1,16 @@
 class_name Course
 extends Node3D
-## Builds hole 1 in code: terrain, surfaces, water, trees, grass, flag.
+## Hole 1, built in code: a green golf hole cut through a Borderlands-style wasteland.
 ## Everything the ball needs (height, slope, surface) is answered from here.
 
-enum Surf { ROUGH, FAIRWAY, GREEN, BUNKER, WATER, TEE, OB }
-const SURF_NAMES: Array[String] = ["Rough", "Fairway", "Green", "Bunker", "Water", "Tee", "Out of bounds"]
+enum Surf { ROUGH, FAIRWAY, GREEN, BUNKER, WATER, TEE, OB, WASTE }
+const SURF_NAMES: Array[String] = ["Rough", "Fairway", "Green", "Bunker", "Water", "Tee", "Out of bounds", "Wasteland"]
 
 const X0 := -160.0
 const X1 := 160.0
 const Z0 := -340.0
 const Z1 := 60.0
-const CELL := 1.6
+const CELL := 1.25
 const WATER_LEVEL := -0.7
 const PAR := 4
 
@@ -23,14 +23,19 @@ var tee_c := Vector2(0, 0)
 
 var tee := Vector3.ZERO
 var pin := Vector3.ZERO
-var trees: Array[Vector4] = []
+## things the ball can hit: xyz = centre, w = radius
+var obstacles: Array[Vector4] = []
+var obstacle_names: Array[String] = []
 var noise_tex: NoiseTexture2D
+var terrain_mat: ShaderMaterial
+var grass_mat: ShaderMaterial
 
 var _nx := 0
 var _nz := 0
 var _h := PackedFloat32Array()
 var _n1 := FastNoiseLite.new()
 var _n2 := FastNoiseLite.new()
+var _n3 := FastNoiseLite.new()
 var _green_h := 0.0
 var _tee_h := 0.0
 # signed distances of the last _eval() call (negative = inside)
@@ -39,6 +44,8 @@ var _dg := 0.0
 var _db := 0.0
 var _dp := 0.0
 var _dt := 0.0
+var _dw := 0.0
+var _play := 0.0
 var _web := false
 
 
@@ -50,6 +57,10 @@ func build() -> void:
 	_n2.seed = 21
 	_n2.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_n2.frequency = 0.03
+	_n3.seed = 77
+	_n3.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_n3.frequency = 0.0065
+	_n3.fractal_octaves = 2
 	_green_h = _n1.get_noise_2d(green_e.x, green_e.y) * 8.0 * 0.22 + 0.5
 	_tee_h = _n1.get_noise_2d(0, 0) * 8.0 * 0.22 + 0.6
 
@@ -69,9 +80,12 @@ func build() -> void:
 	pin = Vector3(green_e.x + 3.0, height(green_e.x + 3.0, green_e.y - 4.0), green_e.y - 4.0)
 	_build_terrain()
 	_build_water()
-	_build_trees()
-	if not _web:
-		_build_grass()
+	_build_scrub()
+	_build_dead_trees()
+	_build_rocks()
+	_build_junk()
+	_build_poles()
+	_build_grass()
 	_build_flag()
 	_build_tee_markers()
 	_build_backdrop()
@@ -106,13 +120,28 @@ func _eval(p: Vector2) -> void:
 	_dp = _ell(p, pond_e) + w * 3.0
 	var q := (p - tee_c).abs() - Vector2(4.5, 6.0)
 	_dt = maxf(q.x, q.y)
+	# how far outside anything golf-related this point is; the wasteland starts past the rough
+	_play = minf(_df, minf(_dg + 7.0, _dt + 8.0))
+	# mown walk-out from the tee to the fairway, kept clear of scenery
+	_play = minf(_play, p.distance_to(Vector2(0, clampf(p.y, -45.0, 0.0))) - 4.0)
+	var w2 := _n2.get_noise_2d(p.x * 0.45 + 300.0, p.y * 0.45)
+	_dw = _play - (13.0 + w2 * 8.0)
+
+
+func _mesa(v: float) -> float:
+	# terraced plateaus with cliff steps between them
+	var t := clampf((v + 0.05) * 1.9, 0.0, 1.0) * 3.0
+	var k := floorf(t)
+	return (k + _ss(0.7, 0.92, t - k)) / 3.0
 
 
 func _raw_height(x: float, z: float) -> float:
 	_eval(Vector2(x, z))
 	var n := _n1.get_noise_2d(x, z) * 8.0 + _n2.get_noise_2d(x, z) * 1.2
 	var h := n * lerpf(0.22, 1.0, _ss(-5.0, 45.0, _df))
-	h += _ss(30.0, 130.0, _df) * 9.0
+	h += _ss(30.0, 130.0, _df) * 6.0
+	# buttes and mesas out in the wasteland
+	h += _mesa(_n3.get_noise_2d(x, z)) * 24.0 * _ss(38.0, 85.0, _play)
 	h = lerpf(h, _tee_h, _ss(9.0, 0.0, _dt))
 	var gh := _green_h + (x - green_e.x) * 0.015 - (z - green_e.y) * 0.02 + _n2.get_noise_2d(x * 0.6, z * 0.6) * 0.35
 	h = lerpf(h, gh, _ss(7.0, -1.0, _dg))
@@ -171,6 +200,8 @@ func surface(x: float, z: float) -> int:
 		return Surf.TEE
 	if _df < 0.0:
 		return Surf.FAIRWAY
+	if _dw > 0.0:
+		return Surf.WASTE
 	return Surf.ROUGH
 
 
@@ -181,7 +212,19 @@ func in_water(p: Vector3) -> bool:
 	return _dp < 6.0
 
 
-# ---------------------------------------------------------------- meshes
+## how long the grass is here: 0 = mown, 1 = deep rough
+func grass_depth(x: float, z: float) -> float:
+	if surface(x, z) != Surf.ROUGH:
+		return 0.0
+	return _ss(0.0, 9.0, minf(_df, minf(_dg - 1.0, _dt))) * 0.85 + 0.15
+
+
+## outline of the hole for the HUD map: fairway centre line, green, bunkers, pond
+func map_shapes() -> Dictionary:
+	return {"fairway": fair_pts, "fair_r": fair_r, "green": green_e, "bunkers": bunkers, "pond": pond_e}
+
+
+# ---------------------------------------------------------------- helpers
 
 func _shader_mat(path: String) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
@@ -189,6 +232,62 @@ func _shader_mat(path: String) -> ShaderMaterial:
 	m.set_shader_parameter("noise_tex", noise_tex)
 	return m
 
+
+func _toon(c: Color, rough := 0.6) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = rough
+	m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+	m.specular_mode = BaseMaterial3D.SPECULAR_TOON
+	return m
+
+
+func _faceted(mesh: Mesh) -> ArrayMesh:
+	# flat-shaded copy: hard facets read as hand-cut rock in the comic style
+	var st := SurfaceTool.new()
+	st.create_from(mesh, 0)
+	st.deindex()
+	st.generate_normals(true)
+	return st.commit()
+
+
+func _spot(rng: RandomNumberGenerator, ok: Callable, tries := 40) -> Vector2:
+	for i in tries:
+		var p := Vector2(rng.randf_range(X0 + 6.0, X1 - 6.0), rng.randf_range(Z0 + 6.0, Z1 - 6.0))
+		_eval(p)
+		if ok.call():
+			return p
+	return Vector2.INF
+
+
+func _multi(mesh: Mesh, xf: Array[Transform3D], cols: Array[Color] = [], mat: Material = null, shadows := true) -> void:
+	if xf.is_empty():
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = not cols.is_empty()
+	mm.mesh = mesh
+	mm.instance_count = xf.size()
+	for i in xf.size():
+		mm.set_instance_transform(i, xf[i])
+		if mm.use_colors:
+			mm.set_instance_color(i, cols[i])
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	if mat:
+		mi.material_override = mat
+	if not shadows:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+
+func _vcol_mat() -> StandardMaterial3D:
+	var m := _toon(Color.WHITE, 0.8)
+	m.vertex_color_use_as_albedo = true
+	return m
+
+
+# ---------------------------------------------------------------- terrain
 
 func _build_terrain() -> void:
 	var verts := PackedVector3Array()
@@ -225,24 +324,30 @@ func _build_terrain() -> void:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 
-	# surface mask: signed distances packed into a texture so edges stay crisp
-	var w := 384
-	var h := 480
-	var data := PackedByteArray()
-	data.resize(w * h * 4)
+	# surface masks: signed distances packed into textures so edges stay crisp
+	var w := 512
+	var h := 640
+	var d1 := PackedByteArray()
+	var d2 := PackedByteArray()
+	d1.resize(w * h * 4)
+	d2.resize(w * h * 4)
 	for y in h:
 		var z := Z0 + (y + 0.5) / h * (Z1 - Z0)
 		for x in w:
 			_eval(Vector2(X0 + (x + 0.5) / w * (X1 - X0), z))
 			var o := (y * w + x) * 4
-			data[o] = int(clampf(0.5 - minf(_df, _dt) / 16.0, 0.0, 1.0) * 255.0)
-			data[o + 1] = int(clampf(0.5 - _dg / 16.0, 0.0, 1.0) * 255.0)
-			data[o + 2] = int(clampf(0.5 - _db / 16.0, 0.0, 1.0) * 255.0)
-			data[o + 3] = int(clampf(0.5 - _dp / 16.0, 0.0, 1.0) * 255.0)
-	var img := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, data)
+			d1[o] = int(clampf(0.5 - minf(_df, _dt) / 16.0, 0.0, 1.0) * 255.0)
+			d1[o + 1] = int(clampf(0.5 - _dg / 16.0, 0.0, 1.0) * 255.0)
+			d1[o + 2] = int(clampf(0.5 - _db / 16.0, 0.0, 1.0) * 255.0)
+			d1[o + 3] = int(clampf(0.5 - _dp / 16.0, 0.0, 1.0) * 255.0)
+			d2[o] = int(clampf(0.5 + _dw / 16.0, 0.0, 1.0) * 255.0)
+			d2[o + 1] = int(clampf(_play / 120.0, 0.0, 1.0) * 255.0)
+			d2[o + 3] = 255
 	var mat := _shader_mat("res://shaders/terrain.gdshader")
-	mat.set_shader_parameter("mask", ImageTexture.create_from_image(img))
+	mat.set_shader_parameter("mask", ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, d1)))
+	mat.set_shader_parameter("mask2", ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, d2)))
 	mat.set_shader_parameter("bounds", Vector4(X0, Z0, 1.0 / (X1 - X0), 1.0 / (Z1 - Z0)))
+	terrain_mat = mat
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.material_override = mat
@@ -260,209 +365,287 @@ func _build_water() -> void:
 	add_child(mi)
 
 
-func _build_trees() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 1234
-	var xf: Array[Transform3D] = []
-	var cols: Array[Color] = []
-	var tries := 0
-	while xf.size() < 300 and tries < 6000:
-		tries += 1
-		var x := rng.randf_range(X0 + 8.0, X1 - 8.0)
-		var z := rng.randf_range(Z0 + 8.0, Z1 - 8.0)
-		_eval(Vector2(x, z))
-		if _df < 9.0 or _dg < 16.0 or _dp < 7.0 or _dt < 14.0 or _db < 6.0:
-			continue
-		# thicker woods far from the fairway
-		if rng.randf() > _ss(5.0, 60.0, _df) * 0.9 + 0.1:
-			continue
-		var s := rng.randf_range(0.8, 1.5)
-		var y := height(x, z) - 0.2
-		xf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.9, 1.25), s)), Vector3(x, y, z)))
-		var g := rng.randf()
-		cols.append(Color(lerpf(0.07, 0.20, g), lerpf(0.24, 0.36, g), lerpf(0.05, 0.07, g)))
-		trees.append(Vector4(x, y + 7.0 * s, z, 3.6 * s))
-
-	# bushes: small canopies sitting on the ground along the tree line
-	var bxf: Array[Transform3D] = []
-	var bcols: Array[Color] = []
-	tries = 0
-	while bxf.size() < 220 and tries < 6000:
-		tries += 1
-		var x := rng.randf_range(X0 + 8.0, X1 - 8.0)
-		var z := rng.randf_range(Z0 + 8.0, Z1 - 8.0)
-		_eval(Vector2(x, z))
-		if _df < 14.0 or _df > 70.0 or _dg < 12.0 or _dp < 5.0 or _dt < 12.0 or _db < 5.0:
-			continue
-		var s := rng.randf_range(0.22, 0.4)
-		bxf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s * 1.3, s, s * 1.3)), Vector3(x, height(x, z) - 4.6 * s, z)))
-		var g := rng.randf()
-		bcols.append(Color(lerpf(0.10, 0.26, g), lerpf(0.28, 0.40, g), lerpf(0.05, 0.08, g)))
-
-	# one tree = trunk + a dark core + a shell of camera-facing leaf cards
-	var blobs: Array[Vector4] = [Vector4(0, 6.2, 0, 3.0), Vector4(1.7, 7.4, 0.6, 2.3), Vector4(-1.5, 7.6, -0.9, 2.4), Vector4(0.2, 9.0, 0.3, 2.2), Vector4(-0.6, 6.0, 1.7, 2.1)]
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for b in blobs:
-		var sm := SphereMesh.new()
-		sm.radius = b.w * 0.78
-		sm.height = b.w * 1.4
-		sm.radial_segments = 10
-		sm.rings = 6
-		st.append_from(sm, 0, Transform3D(Basis(), Vector3(b.x, b.y, b.z)))
-	var core := st.commit()
-
-	var centre := Vector3(0, 6.6, 0)
-	var cards := 38 if _web else 64
-	st = SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var vi := 0
-	for b in blobs:
-		for i in cards:
-			# even spread over the blob (fibonacci sphere), lower hemisphere thinned out
-			var yy := 1.0 - 2.0 * (i + 0.5) / cards
-			if yy < -0.75:
-				continue
-			var rr := sqrt(1.0 - yy * yy)
-			var th := i * 2.399963
-			var d := Vector3(cos(th) * rr, yy * 0.8, sin(th) * rr)
-			var pos := Vector3(b.x, b.y, b.z) + d * b.w * rng.randf_range(0.82, 1.0)
-			var nrm := (pos - centre).normalized()
-			var r1 := rng.randf()
-			var r2 := rng.randf_range(0.8, 1.25)
-			for c in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]:
-				st.set_normal(nrm)
-				st.set_uv(c)
-				st.set_uv2(Vector2(r1, r2))
-				st.add_vertex(pos)
-			st.add_index(vi)
-			st.add_index(vi + 1)
-			st.add_index(vi + 2)
-			st.add_index(vi)
-			st.add_index(vi + 2)
-			st.add_index(vi + 3)
-			vi += 4
-	var canopy := st.commit()
-
-	var trunk := CylinderMesh.new()
-	trunk.top_radius = 0.26
-	trunk.bottom_radius = 0.55
-	trunk.height = 6.4
-	trunk.radial_segments = 8
-	var tmat := StandardMaterial3D.new()
-	tmat.albedo_color = Color(0.13, 0.085, 0.05)
-	tmat.roughness = 1.0
-	trunk.material = tmat
-
-	var leaf_mat := _shader_mat("res://shaders/leaves.gdshader")
-	leaf_mat.set_shader_parameter("leaf_tex", _leaf_texture())
-	var all_xf := xf + bxf
-	var all_cols := cols + bcols
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = true
-	mm.mesh = canopy
-	mm.instance_count = all_xf.size()
-	var mc := MultiMesh.new()
-	mc.transform_format = MultiMesh.TRANSFORM_3D
-	mc.use_colors = true
-	mc.mesh = core
-	mc.instance_count = all_xf.size()
-	for i in all_xf.size():
-		mm.set_instance_transform(i, all_xf[i])
-		mm.set_instance_color(i, all_cols[i])
-		mc.set_instance_transform(i, all_xf[i])
-		mc.set_instance_color(i, all_cols[i] * 0.45)
-	var mt := MultiMesh.new()
-	mt.transform_format = MultiMesh.TRANSFORM_3D
-	mt.mesh = trunk
-	mt.instance_count = xf.size()
-	for i in xf.size():
-		mt.set_instance_transform(i, xf[i] * Transform3D(Basis(), Vector3(0, 3.0, 0)))
-	var a := MultiMeshInstance3D.new()
-	a.multimesh = mm
-	a.material_override = leaf_mat
-	a.extra_cull_margin = 6.0
-	add_child(a)
-	var a2 := MultiMeshInstance3D.new()
-	a2.multimesh = mc
-	a2.material_override = _shader_mat("res://shaders/foliage.gdshader")
-	add_child(a2)
-	var b2 := MultiMeshInstance3D.new()
-	b2.multimesh = mt
-	add_child(b2)
-
+# ---------------------------------------------------------------- plants
 
 func _leaf_texture() -> ImageTexture:
-	# a clump of pointed leaves, drawn in code
+	# a clump of pointed leaves with inked rims, drawn in code
 	var n := 128
 	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0.5, 0.6, 0.4, 0.0))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 5
-	for k in 26:
+	for k in 22:
 		var c := Vector2(0.5, 0.5) + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(0.0, 0.27)
 		var ang := rng.randf() * TAU
 		var ln := rng.randf_range(0.13, 0.2)
 		var wd := rng.randf_range(0.05, 0.075)
-		var br := rng.randf_range(0.6, 1.15)
+		var br := 0.75 if rng.randf() < 0.5 else 1.0
 		var ax := Vector2.from_angle(ang)
 		var ay := ax.orthogonal()
-		var x0 := maxi(int((c.x - ln) * n), 0)
-		var x1 := mini(int((c.x + ln) * n) + 1, n)
-		var y0 := maxi(int((c.y - ln) * n), 0)
-		var y1 := mini(int((c.y + ln) * n) + 1, n)
-		for y in range(y0, y1):
-			for x in range(x0, x1):
+		for y in range(maxi(int((c.y - ln) * n), 0), mini(int((c.y + ln) * n) + 1, n)):
+			for x in range(maxi(int((c.x - ln) * n), 0), mini(int((c.x + ln) * n) + 1, n)):
 				var q := Vector2((x + 0.5) / n, (y + 0.5) / n) - c
 				var u := q.dot(ax) / ln
 				var v := q.dot(ay) / wd
-				if absf(u) < 1.0 and absf(v) < 1.0 - u * u:
-					var sh := br * (0.8 + 0.2 * (1.0 - absf(v))) * (0.85 if absf(v) < 0.08 else 1.0)
-					img.set_pixel(x, y, Color(sh * 0.95, sh, sh * 0.8, 1.0))
+				var edge := 1.0 - u * u
+				if absf(u) < 1.0 and absf(v) < edge:
+					var ink := absf(v) > edge - 0.28 or absf(u) > 0.9
+					var sh := 0.12 if ink else br
+					img.set_pixel(x, y, Color(sh, sh, sh, 1.0))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
 
-func _build_backdrop() -> void:
-	# two rings of far hills so the horizon isn't empty
-	var cols: Array[Color] = [Color(0.075, 0.19, 0.075), Color(0.13, 0.23, 0.22)]
-	for layer in 2:
-		var r0 := 300.0 + layer * 230.0
-		var seg := 120
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var ring: Array[PackedVector3Array] = []
-		for i in seg + 1:
-			var a := TAU * i / seg
-			var d := Vector3(cos(a), 0, sin(a))
-			var nz := _n1.get_noise_2d(cos(a) * 260.0 + layer * 500.0, sin(a) * 260.0)
-			var nz2 := _n2.get_noise_2d(cos(a) * 160.0, sin(a) * 160.0 + layer * 90.0)
-			var peak := 34.0 + layer * 42.0 + nz * 30.0 + nz2 * 9.0
-			ring.append(PackedVector3Array([d * r0 + Vector3(0, -6, 0), d * (r0 + 70.0) + Vector3(0, peak * 0.62, 0), d * (r0 + 170.0) + Vector3(0, peak, 0), d * (r0 + 260.0) + Vector3(0, peak * 0.3, 0)]))
-		for i in seg:
-			for k in 3:
-				var p00 := ring[i][k]
-				var p01 := ring[i][k + 1]
-				var p10 := ring[i + 1][k]
-				var p11 := ring[i + 1][k + 1]
-				for v in [p00, p10, p01, p10, p11, p01]:
-					st.add_vertex(v)
-		st.generate_normals()
-		var m := StandardMaterial3D.new()
-		m.albedo_color = cols[layer]
-		m.roughness = 1.0
-		m.cull_mode = BaseMaterial3D.CULL_DISABLED
-		var mi := MeshInstance3D.new()
-		mi.mesh = st.commit()
-		mi.material_override = m
-		mi.position = Vector3(0, 0, -140)
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(mi)
+func _build_scrub() -> void:
+	# tough olive scrub where the rough runs out into the wasteland
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1234
+	var xf: Array[Transform3D] = []
+	var cols: Array[Color] = []
+	for k in 260:
+		var p := _spot(rng, func() -> bool: return _play > 9.0 and _df > 9.0 and _dw > -4.0 and _dw < 10.0 and _dg > 10.0 and _dp > 5.0 and _dt > 10.0 and _db > 4.0)
+		if p == Vector2.INF:
+			continue
+		var s := rng.randf_range(0.5, 1.1)
+		xf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s * 1.4, s, s * 1.4)), Vector3(p.x, height(p.x, p.y) - 0.3 * s, p.y)))
+		var g := rng.randf()
+		cols.append(Color(lerpf(0.30, 0.48, g), lerpf(0.40, 0.48, g), lerpf(0.12, 0.16, g)))
+		obstacles.append(Vector4(p.x, height(p.x, p.y) + 1.0 * s, p.y, 1.3 * s))
+		obstacle_names.append("Bush!")
+	# one bush = a shell of camera-facing leaf cards
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var vi := 0
+	var blobs: Array[Vector4] = [Vector4(0, 0.9, 0, 1.1), Vector4(0.8, 0.7, 0.3, 0.8), Vector4(-0.7, 0.75, -0.3, 0.85)]
+	for b in blobs:
+		var cards := 26
+		for i in cards:
+			var yy := 1.0 - 2.0 * (i + 0.5) / cards
+			if yy < -0.5:
+				continue
+			var rr := sqrt(1.0 - yy * yy)
+			var th := i * 2.399963
+			var d := Vector3(cos(th) * rr, yy * 0.75, sin(th) * rr)
+			var pos := Vector3(b.x, b.y, b.z) + d * b.w * rng.randf_range(0.8, 1.0)
+			var nrm := (pos - Vector3(0, 0.4, 0)).normalized()
+			var r1 := rng.randf()
+			var r2 := rng.randf_range(0.8, 1.2)
+			for c in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]:
+				st.set_normal(nrm)
+				st.set_uv(c)
+				st.set_uv2(Vector2(r1, r2))
+				st.add_vertex(pos)
+			for t in [0, 1, 2, 0, 2, 3]:
+				st.add_index(vi + t)
+			vi += 4
+	var mat := _shader_mat("res://shaders/leaves.gdshader")
+	mat.set_shader_parameter("leaf_tex", _leaf_texture())
+	mat.set_shader_parameter("size", 1.1)
+	_multi(st.commit(), xf, cols, mat)
+
+
+func _branch(st: SurfaceTool, a: Vector3, b: Vector3, r0: float, r1: float) -> void:
+	# a tapered 6-sided limb from a to b
+	var ax := (b - a).normalized()
+	var side := ax.cross(Vector3.UP if absf(ax.y) < 0.95 else Vector3.RIGHT).normalized()
+	var up := side.cross(ax)
+	var sides := 6
+	for i in sides:
+		var a0 := TAU * i / sides
+		var a1 := TAU * (i + 1) / sides
+		var d0 := side * cos(a0) + up * sin(a0)
+		var d1 := side * cos(a1) + up * sin(a1)
+		var p := [a + d0 * r0, a + d1 * r0, b + d1 * r1, b + d0 * r1]
+		for t in [0, 2, 1, 0, 3, 2]:
+			st.add_vertex(p[t])
+
+
+func _dead_tree_mesh(seed_v: int) -> ArrayMesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_v
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var stack: Array = [[Vector3.ZERO, Vector3(rng.randf_range(-0.15, 0.15), 1, rng.randf_range(-0.15, 0.15)).normalized(), 3.2, 0.42, 0]]
+	while not stack.is_empty():
+		var it: Array = stack.pop_back()
+		var p: Vector3 = it[0]
+		var d: Vector3 = it[1]
+		var ln: float = it[2]
+		var r: float = it[3]
+		var depth: int = it[4]
+		# limbs kink as they grow
+		var mid := p + d * ln * 0.5 + Vector3(rng.randf_range(-0.3, 0.3), 0, rng.randf_range(-0.3, 0.3)) * ln * 0.2
+		var end := p + d * ln
+		_branch(st, p, mid, r, r * 0.8)
+		_branch(st, mid, end, r * 0.8, r * 0.55)
+		if depth < 3:
+			var kids := 2 if depth > 0 else 3
+			for k in kids:
+				var nd := (d + Vector3(rng.randf_range(-1, 1), rng.randf_range(0.1, 0.7), rng.randf_range(-1, 1)) * 0.9).normalized()
+				stack.append([end, nd, ln * rng.randf_range(0.55, 0.75), r * 0.55, depth + 1])
+	st.generate_normals(true)
+	return st.commit()
+
+
+func _build_dead_trees() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4321
+	var meshes: Array[ArrayMesh] = [_dead_tree_mesh(1), _dead_tree_mesh(2), _dead_tree_mesh(3)]
+	var xfs: Array = [[], [], []]
+	for k in 150:
+		var p := _spot(rng, func() -> bool: return _df > 12.0 and _dw > 2.0 and _dg > 16.0 and _dp > 6.0 and _dt > 14.0)
+		if p == Vector2.INF:
+			continue
+		var s := rng.randf_range(0.9, 1.7)
+		var y := height(p.x, p.y) - 0.15
+		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * s)
+		var arr: Array = xfs[k % 3]
+		arr.append(Transform3D(basis, Vector3(p.x, y, p.y)))
+		obstacles.append(Vector4(p.x, y + 4.5 * s, p.y, 1.6 * s))
+		obstacle_names.append("Tree!")
+	var mat := _toon(Color(0.30, 0.22, 0.16), 0.9)
+	for i in 3:
+		var arr: Array[Transform3D] = []
+		arr.assign(xfs[i])
+		_multi(meshes[i], arr, [], mat)
+
+
+func _rock_mesh(seed_v: int) -> ArrayMesh:
+	var sm := SphereMesh.new()
+	sm.radial_segments = 9
+	sm.rings = 6
+	var arrays := sm.get_mesh_arrays()
+	var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var fn := FastNoiseLite.new()
+	fn.seed = seed_v
+	fn.frequency = 1.6
+	for i in v.size():
+		var p := v[i]
+		p *= 1.0 + fn.get_noise_3dv(p) * 0.45
+		p.y = maxf(p.y, -0.15) * 0.8
+		v[i] = p
+	arrays[Mesh.ARRAY_VERTEX] = v
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return _faceted(m)
+
+
+func _build_rocks() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 999
+	var meshes: Array[ArrayMesh] = [_rock_mesh(1), _rock_mesh(2), _rock_mesh(3)]
+	var xfs: Array = [[], [], []]
+	var cols: Array = [[], [], []]
+	for k in 220:
+		var p := _spot(rng, func() -> bool: return _dw > -2.0 and _df > 10.0 and _dg > 14.0 and _dp > 4.0 and _dt > 12.0)
+		if p == Vector2.INF:
+			continue
+		var s := rng.randf_range(0.5, 2.6) * (2.0 if rng.randf() < 0.1 else 1.0)
+		var y := height(p.x, p.y)
+		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s * rng.randf_range(0.9, 1.4), s, s))
+		var i := k % 3
+		var arr: Array = xfs[i]
+		arr.append(Transform3D(basis, Vector3(p.x, y, p.y)))
+		var g := rng.randf()
+		var carr: Array = cols[i]
+		carr.append(Color(lerpf(0.55, 0.72, g), lerpf(0.36, 0.50, g), lerpf(0.24, 0.32, g)))
+		obstacles.append(Vector4(p.x, y + 0.4 * s, p.y, 0.95 * s))
+		obstacle_names.append("Rock!")
+	var mat := _shader_mat("res://shaders/rock.gdshader")
+	for i in 3:
+		var arr: Array[Transform3D] = []
+		arr.assign(xfs[i])
+		var carr: Array[Color] = []
+		carr.assign(cols[i])
+		_multi(meshes[i], arr, carr, mat)
+
+
+func _build_junk() -> void:
+	# rusty oil drums and tyre piles dumped out in the waste
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 555
+	var drum := CylinderMesh.new()
+	drum.top_radius = 0.3
+	drum.bottom_radius = 0.3
+	drum.height = 0.9
+	drum.radial_segments = 12
+	var tyre := TorusMesh.new()
+	tyre.inner_radius = 0.22
+	tyre.outer_radius = 0.42
+	tyre.rings = 14
+	tyre.ring_segments = 8
+	var dxf: Array[Transform3D] = []
+	var dcol: Array[Color] = []
+	var txf: Array[Transform3D] = []
+	for k in 26:
+		var p := _spot(rng, func() -> bool: return _dw > 1.0 and _df > 14.0 and _dg > 16.0 and _dt > 14.0 and _dp > 6.0)
+		if p == Vector2.INF:
+			continue
+		for j in rng.randi_range(2, 5):
+			var q := p + Vector2(rng.randf_range(-2.0, 2.0), rng.randf_range(-2.0, 2.0))
+			var y := height(q.x, q.y)
+			if rng.randf() < 0.6:
+				var tipped := rng.randf() < 0.35
+				var b := Basis(Vector3.UP, rng.randf() * TAU)
+				if tipped:
+					b = b * Basis(Vector3.RIGHT, PI / 2.0)
+				dxf.append(Transform3D(b, Vector3(q.x, y + (0.3 if tipped else 0.45), q.y)))
+				var pal: Array[Color] = [Color(0.62, 0.22, 0.12), Color(0.78, 0.48, 0.12), Color(0.25, 0.34, 0.40)]
+				dcol.append(pal[rng.randi() % 3])
+			else:
+				for t in rng.randi_range(1, 3):
+					txf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU) * Basis(Vector3.RIGHT, rng.randf_range(-0.1, 0.1)), Vector3(q.x, y + 0.1 + t * 0.2, q.y)))
+	_multi(drum, dxf, dcol, _vcol_mat())
+	_multi(tyre, txf, [], _toon(Color(0.08, 0.08, 0.09), 0.8))
+
+
+func _build_poles() -> void:
+	# a run of leaning power poles with sagging wires along the left of the hole
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var wires := SurfaceTool.new()
+	wires.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77
+	var tops: Array[PackedVector3Array] = []
+	var z := 30.0
+	while z > -330.0:
+		var x := -62.0 + sin(z * 0.013) * 10.0
+		var y := height(x, z)
+		var lean := Vector3(rng.randf_range(-0.12, 0.12), 1, rng.randf_range(-0.08, 0.08)).normalized()
+		var top := Vector3(x, y, z) + lean * 9.0
+		_branch(st, Vector3(x, y - 0.5, z), top, 0.16, 0.12)
+		var arm := Vector3(1, rng.randf_range(-0.08, 0.08), 0).normalized()
+		_branch(st, top - lean * 0.6 - arm * 1.3, top - lean * 0.6 + arm * 1.3, 0.08, 0.08)
+		tops.append(PackedVector3Array([top - lean * 0.5 - arm * 1.1, top - lean * 0.5 + arm * 1.1]))
+		obstacles.append(Vector4(x, y + 4.5, z, 0.4))
+		obstacle_names.append("Clang!")
+		z -= rng.randf_range(34.0, 42.0)
+	for i in tops.size() - 1:
+		for side in 2:
+			var a := tops[i][side]
+			var b := tops[i + 1][side]
+			var prev := a
+			for s in range(1, 11):
+				var t := s / 10.0
+				var p := a.lerp(b, t) - Vector3(0, sin(t * PI) * 1.4, 0)
+				_branch(wires, prev, p, 0.025, 0.025)
+				prev = p
+	st.generate_normals(true)
+	wires.generate_normals(true)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = _toon(Color(0.36, 0.25, 0.16), 0.9)
+	add_child(mi)
+	var wi := MeshInstance3D.new()
+	wi.mesh = wires.commit()
+	wi.material_override = _toon(Color(0.05, 0.05, 0.05), 1.0)
+	wi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(wi)
 
 
 func _build_grass() -> void:
-	# a tuft = 5 thin blades
+	# a tuft = 5 thin blades; green in the rough, straw-coloured out in the waste
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 99
 	var st := SurfaceTool.new()
@@ -470,9 +653,9 @@ func _build_grass() -> void:
 	for i in 5:
 		var ang := rng.randf() * TAU
 		var o := Vector3(rng.randf_range(-0.18, 0.18), 0, rng.randf_range(-0.18, 0.18))
-		var side := Vector3(cos(ang), 0, sin(ang)) * 0.035
+		var side := Vector3(cos(ang), 0, sin(ang)) * 0.04
 		var lean := Vector3(rng.randf_range(-0.12, 0.12), 0, rng.randf_range(-0.12, 0.12))
-		var hgt := rng.randf_range(0.14, 0.28)
+		var hgt := rng.randf_range(0.16, 0.3)
 		st.set_uv(Vector2(0, 0))
 		st.add_vertex(o - side)
 		st.set_uv(Vector2(1, 0))
@@ -481,28 +664,35 @@ func _build_grass() -> void:
 		st.add_vertex(o + lean + Vector3(0, hgt, 0))
 	var tuft := st.commit()
 	var xf: Array[Transform3D] = []
+	var cols: Array[Color] = []
+	var count := 45000 if _web else 120000
 	var tries := 0
-	while xf.size() < 110000 and tries < 600000:
+	while xf.size() < count and tries < count * 6:
 		tries += 1
-		var x := rng.randf_range(-90.0, 100.0)
+		var x := rng.randf_range(-95.0, 105.0)
 		var z := rng.randf_range(Z0 + 10.0, 30.0)
 		_eval(Vector2(x, z))
-		if _df < 0.6 or _df > 38.0 or _dg < 2.6 or _db < 0.5 or _dt < 3.0 or _dp < 2.5:
+		if _df < 0.8 or _dg < 2.6 or _db < 0.5 or _dt < 3.0 or _dp < 2.5:
 			continue
-		var s := rng.randf_range(0.8, 1.6)
+		var dry := _dw > 0.0
+		if dry and (rng.randf() > 0.12 or _dw > 14.0):
+			continue
+		if not dry and _dw > -3.0 and rng.randf() < 0.5:
+			continue
+		# first cut is short, deep rough is knee-high to a golf ball
+		var deep := _ss(0.0, 9.0, minf(_df, minf(_dg - 1.0, _dt)))
+		var s := rng.randf_range(0.8, 1.3) * (1.3 if dry else lerpf(0.55, 1.5, deep))
 		xf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(x, height(x, z), z)))
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = tuft
-	mm.instance_count = xf.size()
-	for i in xf.size():
-		mm.set_instance_transform(i, xf[i])
-	var mi := MultiMeshInstance3D.new()
-	mi.multimesh = mm
-	mi.material_override = _shader_mat("res://shaders/grass.gdshader")
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
+		var g := rng.randf()
+		if dry:
+			cols.append(Color(lerpf(0.62, 0.78, g), lerpf(0.52, 0.62, g), lerpf(0.28, 0.34, g)))
+		else:
+			cols.append(Color(lerpf(0.20, 0.30, g), lerpf(0.42, 0.52, g), lerpf(0.10, 0.14, g)))
+	grass_mat = _shader_mat("res://shaders/grass.gdshader")
+	_multi(tuft, xf, cols, grass_mat, false)
 
+
+# ---------------------------------------------------------------- golf bits
 
 func _build_flag() -> void:
 	var root := Node3D.new()
@@ -512,21 +702,16 @@ func _build_flag() -> void:
 	cup.top_radius = 0.11
 	cup.bottom_radius = 0.11
 	cup.height = 0.02
-	var cm := StandardMaterial3D.new()
-	cm.albedo_color = Color(0.01, 0.01, 0.01)
-	cup.material = cm
+	cup.material = _toon(Color(0.01, 0.01, 0.01))
 	var c := MeshInstance3D.new()
 	c.mesh = cup
 	c.position.y = 0.012
 	root.add_child(c)
 	var pole := CylinderMesh.new()
-	pole.top_radius = 0.018
-	pole.bottom_radius = 0.018
+	pole.top_radius = 0.022
+	pole.bottom_radius = 0.022
 	pole.height = 2.4
-	var pm := StandardMaterial3D.new()
-	pm.albedo_color = Color(0.95, 0.9, 0.2)
-	pm.roughness = 0.4
-	pole.material = pm
+	pole.material = _toon(Color(0.95, 0.85, 0.15), 0.4)
 	var p := MeshInstance3D.new()
 	p.mesh = pole
 	p.position.y = 1.2
@@ -544,15 +729,78 @@ func _build_flag() -> void:
 
 
 func _build_tee_markers() -> void:
-	for sx in [-3.2, 3.2]:
-		var s := SphereMesh.new()
-		s.radius = 0.09
-		s.height = 0.18
-		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(0.9, 0.9, 0.95)
-		m.roughness = 0.3
-		s.material = m
+	# two red-and-white hazard barrels as tee markers
+	for sx in [-3.4, 3.4]:
+		var s := CylinderMesh.new()
+		s.top_radius = 0.16
+		s.bottom_radius = 0.16
+		s.height = 0.4
+		s.radial_segments = 12
+		s.material = _toon(Color(0.85, 0.18, 0.1), 0.5)
 		var mi := MeshInstance3D.new()
 		mi.mesh = s
-		mi.position = Vector3(sx, height(sx, -0.6) + 0.07, -0.6)
+		mi.position = Vector3(sx, height(sx, -0.6) + 0.2, -0.6)
+		add_child(mi)
+		var band := CylinderMesh.new()
+		band.top_radius = 0.165
+		band.bottom_radius = 0.165
+		band.height = 0.08
+		band.material = _toon(Color(0.95, 0.93, 0.85), 0.5)
+		var b := MeshInstance3D.new()
+		b.mesh = band
+		b.position = mi.position + Vector3(0, 0.06, 0)
+		add_child(b)
+
+
+func _butte(rng: RandomNumberGenerator, rad: float, hgt: float) -> ArrayMesh:
+	# talus skirt, sheer cliff, ledge, second cliff, flat cap
+	var prof: Array[Vector2] = [Vector2(1.75, -0.1), Vector2(1.18, 0.30), Vector2(1.0, 0.33), Vector2(0.94, 0.68), Vector2(0.80, 0.70), Vector2(0.75, 1.0), Vector2(0.0, 1.02)]
+	var seg := 30
+	var wob := PackedFloat32Array()
+	var off := rng.randf() * 1000.0
+	for i in seg:
+		var a := TAU * i / seg
+		wob.append(1.0 + _n2.get_noise_2d(cos(a) * 38.0 + off, sin(a) * 38.0) * 0.45 + rng.randf_range(-0.05, 0.05))
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in prof.size() - 1:
+		for i in seg:
+			var j := (i + 1) % seg
+			var q: Array[Vector3] = []
+			for c: Vector2i in [Vector2i(i, k), Vector2i(j, k), Vector2i(j, k + 1), Vector2i(i, k + 1)]:
+				var a := TAU * c.x / seg
+				var r := prof[c.y].x * rad * wob[c.x]
+				q.append(Vector3(cos(a) * r, prof[c.y].y * hgt, sin(a) * r))
+			for t in [0, 1, 2, 0, 2, 3]:
+				st.add_vertex(q[t])
+	st.generate_normals(true)
+	return st.commit()
+
+
+func _build_backdrop() -> void:
+	# free-standing buttes, Monument Valley style, on a desert floor that runs to the horizon
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2024
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(2400, 2400)
+	var floor_mi := MeshInstance3D.new()
+	floor_mi.mesh = pm
+	floor_mi.position = Vector3(0, -7, -140)
+	floor_mi.material_override = _toon(Color(0.74, 0.50, 0.28), 1.0)
+	add_child(floor_mi)
+	var cols: Array[Color] = [Color(0.72, 0.32, 0.15), Color(0.66, 0.36, 0.24), Color(0.58, 0.40, 0.38)]
+	for i in 44:
+		var layer := i % 3
+		var a := TAU * (i + rng.randf_range(-0.35, 0.35)) / 44.0
+		var dist := 290.0 + layer * 170.0 + rng.randf_range(0.0, 60.0)
+		var rad := rng.randf_range(16.0, 46.0) * (1.0 + layer * 0.35)
+		var hgt := rng.randf_range(38.0, 95.0) * (1.0 + layer * 0.3)
+		var m := _shader_mat("res://shaders/cliff.gdshader")
+		m.set_shader_parameter("base", cols[layer])
+		m.set_shader_parameter("band_scale", 8.0 + layer * 4.0)
+		var mi := MeshInstance3D.new()
+		mi.mesh = _butte(rng, rad, hgt)
+		mi.material_override = m
+		mi.position = Vector3(cos(a) * dist, -7.0, sin(a) * dist - 140.0)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)

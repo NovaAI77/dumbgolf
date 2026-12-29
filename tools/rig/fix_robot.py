@@ -1,5 +1,7 @@
-"""Robot golfer: make the dome (everything above the waist seam, plus arms and head) one rigid turret
-so it can spin on the legs without twisting the mesh. Skeleton untouched."""
+"""Robot golfer re-skin, skeleton untouched:
+  legs + hip joints -> leg bones / Hips (stay planted)
+  teal bowl          -> Spine  (tilts toward the ball while aiming)
+  white dome, arms, head -> Spine2 + arm/head bones (spins on the bowl)"""
 import json, sys
 import numpy as np
 D = sys.argv[1]
@@ -17,19 +19,24 @@ W /= W.sum(1, keepdims=True)
 arm = [i for i, nm in enumerate(names) if any(k in nm for k in ('Shoulder', 'Arm', 'Hand'))]
 head = [i for i, nm in enumerate(names) if nm in ('Neck', 'Head', 'headfront', 'HeadTop_End')]
 leg = [i for i, nm in enumerate(names) if any(k in nm for k in ('UpLeg', 'Leg', 'Foot', 'Toe'))]
-r = np.hypot(V[:, 0], V[:, 1])
-top = (V[:, 2] > SEAM) | ((r > 0.49) & (V[:, 2] > 0.45))
+legw = W[:, leg].sum(1)
+armw = W[:, arm + head].sum(1)
+z = V[:, 2]
+r = np.hypot(V[:, 0], V[:, 1] + 0.03)
+top = ((z > SEAM) | ((armw > 0.5) & (z > 0.45))) & ~((legw > 0.6) & (z < 0.9))
+bowl = ~top & (z > 0.79) & ~((legw > 0.5) & (r > 0.2) & (z < 0.95))
+legs = ~top & ~bowl
+for nm, m in (('top', top), ('bowl', bowl), ('legs', legs)):
+    print(nm, int(m.sum()), 'z %.2f..%.2f' % (z[m].min(), z[m].max()))
 N = np.zeros_like(W)
-# top: arms and head keep their own bones, everything else rides the spinning spine bone
 keep = arm + head
 N[np.ix_(top, keep)] = W[np.ix_(top, keep)]
 N[top, idx['Spine2']] = 1.0 - N[top].sum(1)
-# shoulders are bolted to the dome
 for s in ('LeftShoulder', 'RightShoulder'):
     N[:, idx['Spine2']] += N[:, idx[s]]; N[:, idx[s]] = 0
-bot = ~top
-N[np.ix_(bot, leg)] = W[np.ix_(bot, leg)]
-N[bot, idx['Hips']] = 1.0 - N[bot].sum(1)
+N[bowl, idx['Spine']] = 1.0
+N[np.ix_(legs, leg)] = W[np.ix_(legs, leg)]
+N[legs, idx['Hips']] = 1.0 - N[legs].sum(1)
 N = np.clip(N, 0, None)
 order = np.argsort(-N, axis=1)[:, :4]
 w = np.take_along_axis(N, order, 1)
@@ -37,4 +44,3 @@ w[w < 0.004] = 0
 w /= w.sum(1, keepdims=True)
 order[w == 0] = 0
 order.astype(np.int32).tofile(D + 'bones_new.bin'); w.astype(np.float32).tofile(D + 'weights_new.bin')
-print('top verts', int(top.sum()), 'bottom', int(bot.sum()))
