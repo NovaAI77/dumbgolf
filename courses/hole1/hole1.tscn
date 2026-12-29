@@ -1,0 +1,17 @@
+[gd_scene format=3]
+
+[ext_resource type="Terrain3DAssets" path="res://courses/hole1/assets.tres" id="1"]
+
+[sub_resource type="Terrain3DMaterial" id="mat"]
+world_background = 0
+
+[node name="Hole1" type="Node3D"]
+
+[node name="Terrain3D" type="Terrain3D" parent="."]
+data_directory = "res://courses/hole1"
+material = SubResource("mat")
+assets = ExtResource("1")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-38, 125, 0)
+shadow_enabled = true
