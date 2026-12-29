@@ -1,7 +1,7 @@
 import bpy, sys
 src, dst, target = sys.argv[-3], sys.argv[-2], int(sys.argv[-1])
 bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.import_scene.gltf(filepath=src)
+(bpy.ops.import_scene.fbx if src.lower().endswith('.fbx') else bpy.ops.import_scene.gltf)(filepath=src)
 ob = next(o for o in bpy.data.objects if o.type == 'MESH')
 bpy.context.view_layer.objects.active = ob
 tris = sum(len(p.vertices) - 2 for p in ob.data.polygons)

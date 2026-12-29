@@ -36,6 +36,8 @@ var ball_faces: Array[Node3D] = []
 var kind := 0                 # which ball from Balls.LIST
 var trick_ready := false      # one trick per shot
 var glide_t := 0.0
+var zero_g := 0.0
+var bite := false             # Tit- will grab and spin back when it lands
 var pads := 0                  # springy bounces left this shot
 var boosted := false
 var skips := 0                # water skips left (Floaty)
@@ -373,7 +375,14 @@ func _ball_model(path: String, tint: Color) -> Node3D:
 	var first := true
 	for n in inner.find_children("*", "MeshInstance3D", true, false):
 		var mi := n as MeshInstance3D
-		box = mi.get_aabb() if first else box.merge(mi.get_aabb())
+		# models from different tools carry their own scale and offset on the way down
+		var to_root := Transform3D()
+		var up: Node = mi
+		while up != inner:
+			to_root = (up as Node3D).transform * to_root
+			up = up.get_parent()
+		var bb := to_root * mi.get_aabb()
+		box = bb if first else box.merge(bb)
 		first = false
 		var src := mi.mesh.surface_get_material(0) as BaseMaterial3D
 		if src:
@@ -382,10 +391,14 @@ func _ball_model(path: String, tint: Color) -> Node3D:
 			m.specular_mode = BaseMaterial3D.SPECULAR_TOON
 			m.metallic = 0.0
 			m.albedo_color = tint
+			if path.ends_with("ball_classic.glb"):
+				# plain white: soft shading and stronger dimples, or it burns out to a blank disc
+				m.diffuse_mode = BaseMaterial3D.DIFFUSE_BURLEY
+				m.albedo_color = Color(0.66, 0.67, 0.70)
+				m.normal_scale = 3.0
 			mi.material_override = m
 	var k := 2.0 / maxf(maxf(box.size.x, box.size.y), 0.001)
-	inner.scale = Vector3.ONE * k
-	inner.position = -box.get_center() * k
+	inner.transform = Transform3D(Basis().scaled(Vector3.ONE * k), -box.get_center() * k)
 	if box.size.z > box.size.x * 0.8:
 		return root
 	# only a front half came out of Meshy: give it a dimpled back so it can tumble
@@ -449,6 +462,11 @@ func _trick() -> void:
 			ball_vel = Vector3(ball_vel.x * 0.04, -30.0, ball_vel.z * 0.04)
 			spin_b = 0.0
 			spin_s = 0.0
+		"classic":
+			bite = true
+			spin_s = 0.0
+		"earth":
+			zero_g = 0.9
 		"floaty":
 			glide_t = 1.3
 			ball_vel.y = maxf(ball_vel.y, 1.5)
@@ -748,6 +766,7 @@ func _fire(err: float) -> void:
 	if lie_depth > 0.0 and club != PUTTER:
 		# the grass can snag and twist the face
 		err += randf_range(-0.5, 0.5) * lie_depth
+	err *= float(Balls.LIST[kind].get("miss", 1.0))
 	state = State.SWINGING
 	marker.visible = false
 	arc.visible = false
@@ -768,6 +787,8 @@ func _launch(err: float) -> void:
 	landed = false
 	trick_ready = club != PUTTER
 	glide_t = 0.0
+	zero_g = 0.0
+	bite = false
 	pads = 5
 	boosted = false
 	skips = 3 if Balls.LIST[kind]["id"] == "floaty" else 0
@@ -845,10 +866,14 @@ func _step(dt: float) -> void:
 		return
 	var rel := ball_vel - wind * float(Balls.LIST[kind]["wind"])
 	var grav := G
+	if zero_g > 0.0:
+		# Earth switches its gravity off and sails dead straight
+		zero_g -= dt
 	if glide_t > 0.0:
 		glide_t -= dt
 		grav = G * 0.35 if ball_vel.y < 0.0 else G * 0.7
-	ball_vel += (Vector3(0, -grav, 0) - KD * rel.length() * rel + _magnus(ball_vel, spin_b, spin_s)) * dt
+	if zero_g <= 0.0:
+		ball_vel += (Vector3(0, -grav, 0) - KD * rel.length() * rel + _magnus(ball_vel, spin_b, spin_s)) * dt
 	spin_b *= 1.0 - 0.05 * dt
 	ball_pos += ball_vel * dt
 	if not hit_something:
@@ -916,6 +941,10 @@ func _step(dt: float) -> void:
 		elif surf == Course.Surf.MUD:
 			rest = 0.0
 			_say("Plugged!", 1.0)
+		if bite:
+			bite = false
+			tang *= 0.45
+			spin_b = 1.3
 		ball_vel = vt * tang - n * vn * rest
 		# the spinning ball bites: backspin checks it (or sucks it back), topspin kicks it on
 		var g: float = GRIP[surf] * clampf(-vn / 14.0, 0.2, 1.0)
@@ -957,6 +986,11 @@ func _roll(dt: float) -> void:
 			boosted = true
 			_say("Boost!", 0.9)
 	v += slope * dt
+	if Balls.LIST[kind].has("pull") and v.length() > 0.15:
+		# Earth's own gravity: a putt that comes close bends toward the hole
+		var hole := Vector2(course.pin.x - ball_pos.x, course.pin.z - ball_pos.z)
+		if hole.length() < 4.0:
+			v += hole.normalized() * 1.6 * (1.0 - hole.length() / 4.0) * dt * minf(v.length(), 2.0)
 	var sp := v.length()
 	if sp > 0.0:
 		v -= v / sp * minf(fr * dt, sp)

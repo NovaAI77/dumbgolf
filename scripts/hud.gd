@@ -83,7 +83,7 @@ func _draw() -> void:
 
 	# controls
 	if st == game.State.AIM:
-		_text(Vector2(0, 48), "A/D aim (Shift = fine)   W/S club   B or 1-6 ball   Z zoom   C camera   Space swing   R restart", 20, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, sz.x, 6)
+		_text(Vector2(0, 48), "A/D aim (Shift = fine)   W/S club   B or 1-8 ball   Z zoom   C camera   Space swing   R restart", 20, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, sz.x, 6)
 
 	# spin control while the ball is in the air
 	if st == game.State.FLIGHT and not game.rolling and not game.landed and not putting:
@@ -142,11 +142,11 @@ func _draw_balls(r: Rect2) -> void:
 	var b: Dictionary = Balls.LIST[game.kind]
 	for i in Balls.LIST.size():
 		var on: bool = i == game.kind
-		var c := r.position + Vector2(48 + i * 65, 40)
-		var rad := 25.0 if on else 18.0
+		var c := r.position + Vector2(40 + i * 48.5, 40)
+		var rad := 23.0 if on else 17.0
 		draw_circle(c, rad, Balls.LIST[i]["color"])
 		draw_arc(c, rad, 0, TAU, 32, RED if on else INK, 5.0 if on else 3.0, true)
-		_text(c + Vector2(-20, 7), str(i + 1), 20, Color.WHITE if i == 2 else INK, HORIZONTAL_ALIGNMENT_CENTER, 40)
+		_text(c + Vector2(-20, 7), str(i + 1), 20, Color.WHITE if (Balls.LIST[i]["color"] as Color).get_luminance() < 0.25 else INK, HORIZONTAL_ALIGNMENT_CENTER, 40)
 	_text(r.position + Vector2(24, 102), String(b["name"]).to_upper(), 30, RED)
 	_text(r.position + Vector2(190, 100), b["about"], 20)
 	_text(r.position + Vector2(24, 134), "%s: %s" % [b["trick"], b["does"]], 21)
