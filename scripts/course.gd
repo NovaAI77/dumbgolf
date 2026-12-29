@@ -1,24 +1,28 @@
 class_name Course
 extends Node3D
-## Hole 1, built in code: a green golf hole cut through a Borderlands-style wasteland.
+## Hole 1. The land comes from the Terrain3D scene in courses/hole1: its heights are the ground, and the
+## texture painted at each spot decides how the ball behaves there. Looks and scenery are added here.
 ## Everything the ball needs (height, slope, surface) is answered from here.
 
-enum Surf { ROUGH, FAIRWAY, GREEN, BUNKER, WATER, TEE, OB, WASTE }
-const SURF_NAMES: Array[String] = ["Rough", "Fairway", "Green", "Bunker", "Water", "Tee", "Out of bounds", "Wasteland"]
+enum Surf { ROUGH, FAIRWAY, GREEN, BUNKER, WATER, TEE, OB, WASTE, ROCK, ICE, MUD, BOUNCE, BOOST }
+const SURF_NAMES: Array[String] = ["Rough", "Fairway", "Green", "Bunker", "Water", "Tee", "Out of bounds", "Wasteland", "Rock", "Ice", "Mud", "Bouncy", "Boost"]
+
+# what each painted Terrain3D texture means, by its number in the palette
+enum Paint { ROUGH, FAIRWAY, GREEN, SAND, WASTE, ROCK, WATER, ICE, MUD, BOUNCY, BOOST }
+const PAINT_COLORS: Array[Color] = [Color(0.22, 0.42, 0.10), Color(0.38, 0.64, 0.15), Color(0.46, 0.78, 0.22), Color(0.96, 0.86, 0.6),
+	Color(0.80, 0.62, 0.40), Color(0.62, 0.36, 0.22), Color(0.2, 0.55, 0.58), Color(0.75, 0.92, 1.0), Color(0.30, 0.20, 0.13),
+	Color(1.0, 0.35, 0.68), Color(1.0, 0.55, 0.08)]
+const LAND := "res://courses/hole1"
+## test switch: plays the fairway as another ground
+static var test_paint := -1
 
 const X0 := -160.0
 const X1 := 160.0
 const Z0 := -340.0
 const Z1 := 60.0
-const CELL := 1.25
-const WATER_LEVEL := -0.7
+const CELL := 1.0
 const PAR := 4
 
-var fair_pts: Array[Vector2] = [Vector2(0, -45), Vector2(-8, -110), Vector2(6, -180), Vector2(16, -252)]
-var fair_r := 17.0
-var green_e := Vector4(22, -285, 15, 18)
-var bunkers: Array[Vector4] = [Vector4(2, -269, 6, 5), Vector4(45, -283, 5, 8), Vector4(-28, -150, 8, 6)]
-var pond_e := Vector4(47, -185, 20, 27)
 var tee_c := Vector2(0, 0)
 
 var tee := Vector3.ZERO
@@ -28,6 +32,7 @@ var obstacles: Array[Vector4] = []
 var obstacle_names: Array[String] = []
 var noise_tex: NoiseTexture2D
 var terrain_mat: ShaderMaterial
+var map_tex: ImageTexture
 var grass_mat: ShaderMaterial
 
 var _nx := 0
@@ -35,9 +40,9 @@ var _nz := 0
 var _h := PackedFloat32Array()
 var _n1 := FastNoiseLite.new()
 var _n2 := FastNoiseLite.new()
-var _n3 := FastNoiseLite.new()
-var _green_h := 0.0
-var _tee_h := 0.0
+var _id := PackedByteArray()          # painted ground, one per metre
+var _sd: Array[PackedFloat32Array] = []   # distance to the edge of each ground (negative inside)
+var _wl := PackedFloat32Array()       # water level by cell, -999 where dry
 # signed distances of the last _eval() call (negative = inside)
 var _df := 0.0
 var _dg := 0.0
@@ -45,6 +50,8 @@ var _db := 0.0
 var _dp := 0.0
 var _dt := 0.0
 var _dw := 0.0
+var _dr := 0.0
+var _dx := 0.0        # nearest special ground
 var _play := 0.0
 var _web := false
 
@@ -57,12 +64,6 @@ func build() -> void:
 	_n2.seed = 21
 	_n2.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_n2.frequency = 0.03
-	_n3.seed = 77
-	_n3.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	_n3.frequency = 0.0065
-	_n3.fractal_octaves = 2
-	_green_h = _n1.get_noise_2d(green_e.x, green_e.y) * 8.0 * 0.22 + 0.5
-	_tee_h = _n1.get_noise_2d(0, 0) * 8.0 * 0.22 + 0.6
 
 	var fn := FastNoiseLite.new()
 	fn.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -75,9 +76,9 @@ func build() -> void:
 	noise_tex.generate_mipmaps = true
 	noise_tex.noise = fn
 
-	_build_heights()
-	tee = Vector3(0, height(0, 0), 0)
-	pin = Vector3(green_e.x + 3.0, height(green_e.x + 3.0, green_e.y - 4.0), green_e.y - 4.0)
+	_load_land()
+	tee = Vector3(tee_c.x, height(tee_c.x, tee_c.y), tee_c.y)
+	pin.y = height(pin.x, pin.z)
 	_build_terrain()
 	_build_water()
 	_build_scrub()
@@ -98,67 +99,206 @@ func _ss(a: float, b: float, x: float) -> float:
 	return t * t * (3.0 - 2.0 * t)
 
 
-func _ell(p: Vector2, e: Vector4) -> float:
-	var q := Vector2((p.x - e.x) / e.z, (p.y - e.y) / e.w)
-	return (q.length() - 1.0) * minf(e.z, e.w)
+func _at(a: PackedFloat32Array, k: int, tx: float, tz: float) -> float:
+	if a.is_empty():
+		return 99.0
+	return lerpf(lerpf(a[k], a[k + 1], tx), lerpf(a[k + _nx], a[k + _nx + 1], tx), tz)
 
 
 func _eval(p: Vector2) -> void:
-	var w := _n2.get_noise_2d(p.x * 1.4 + 50.0, p.y * 1.4)
-	var d := 1e9
-	for i in fair_pts.size() - 1:
-		var a := fair_pts[i]
-		var ab := fair_pts[i + 1] - a
-		var t := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
-		d = minf(d, p.distance_to(a + ab * t))
-	_df = d - fair_r + w * 4.0
-	_dg = _ell(p, green_e) + w * 1.5
-	d = 1e9
-	for b in bunkers:
-		d = minf(d, _ell(p, b))
-	_db = d + w * 1.6
-	_dp = _ell(p, pond_e) + w * 3.0
+	var fx := clampf(p.x - X0, 0.0, _nx - 1.001)
+	var fz := clampf(p.y - Z0, 0.0, _nz - 1.001)
+	var tx := fx - int(fx)
+	var tz := fz - int(fz)
+	var k := int(fz) * _nx + int(fx)
+	_df = _at(_sd[Paint.FAIRWAY], k, tx, tz)
+	_dg = _at(_sd[Paint.GREEN], k, tx, tz)
+	_db = _at(_sd[Paint.SAND], k, tx, tz)
+	_dp = _at(_sd[Paint.WATER], k, tx, tz)
+	_dr = _at(_sd[Paint.ROCK], k, tx, tz)
+	_dw = -_at(_sd[Paint.WASTE], k, tx, tz)
+	_dx = 99.0
+	for i in range(Paint.ICE, Paint.BOOST + 1):
+		_dx = minf(_dx, _at(_sd[i], k, tx, tz))
 	var q := (p - tee_c).abs() - Vector2(4.5, 6.0)
 	_dt = maxf(q.x, q.y)
-	# how far outside anything golf-related this point is; the wasteland starts past the rough
+	# how far outside anything golf-related this point is
 	_play = minf(_df, minf(_dg + 7.0, _dt + 8.0))
-	# mown walk-out from the tee to the fairway, kept clear of scenery
-	_play = minf(_play, p.distance_to(Vector2(0, clampf(p.y, -45.0, 0.0))) - 4.0)
-	var w2 := _n2.get_noise_2d(p.x * 0.45 + 300.0, p.y * 0.45)
-	_dw = _play - (13.0 + w2 * 8.0)
+	# walk-out from the tee toward the hole, kept clear of scenery
+	var out := Vector2(pin.x, pin.z) - tee_c
+	var along := clampf((p - tee_c).dot(out.normalized()), 0.0, 45.0)
+	_play = minf(_play, p.distance_to(tee_c + out.normalized() * along) - 4.0)
 
 
-func _mesa(v: float) -> float:
-	# terraced plateaus with cliff steps between them
-	var t := clampf((v + 0.05) * 1.9, 0.0, 1.0) * 3.0
-	var k := floorf(t)
-	return (k + _ss(0.7, 0.92, t - k)) / 3.0
-
-
-func _raw_height(x: float, z: float) -> float:
-	_eval(Vector2(x, z))
-	var n := _n1.get_noise_2d(x, z) * 8.0 + _n2.get_noise_2d(x, z) * 1.2
-	var h := n * lerpf(0.22, 1.0, _ss(-5.0, 45.0, _df))
-	h += _ss(30.0, 130.0, _df) * 6.0
-	# buttes and mesas out in the wasteland
-	h += _mesa(_n3.get_noise_2d(x, z)) * 24.0 * _ss(38.0, 85.0, _play)
-	h = lerpf(h, _tee_h, _ss(9.0, 0.0, _dt))
-	var gh := _green_h + (x - green_e.x) * 0.015 - (z - green_e.y) * 0.02 + _n2.get_noise_2d(x * 0.6, z * 0.6) * 0.35
-	h = lerpf(h, gh, _ss(7.0, -1.0, _dg))
-	h = lerpf(h, h * 0.2, _ss(30.0, 2.0, _dp))
-	h = lerpf(h, -3.0, _ss(4.0, -7.0, _dp))
-	h -= 0.85 * _ss(1.5, -2.5, _db)
-	return h
-
-
-func _build_heights() -> void:
-	_nx = int((X1 - X0) / CELL) + 1
-	_nz = int((Z1 - Z0) / CELL) + 1
+func _load_land() -> void:
+	_nx = int(X1 - X0) + 1
+	_nz = int(Z1 - Z0) + 1
 	_h.resize(_nx * _nz)
+	_id.resize(_nx * _nz)
+	_id.fill(Paint.WASTE)
+	# tee and flag are the two markers in the land scene, so they can be dragged about in the editor
+	pin = Vector3(25, 0, -289)
+	var st := (load(LAND + "/hole1.tscn") as PackedScene).get_state()
+	for i in st.get_node_count():
+		for j in st.get_node_property_count(i):
+			if st.get_node_property_name(i, j) == &"transform":
+				var at: Vector3 = (st.get_node_property_value(i, j) as Transform3D).origin
+				if st.get_node_name(i) == &"Tee":
+					tee_c = Vector2(at.x, at.z)
+				elif st.get_node_name(i) == &"Flag":
+					pin = at
+	var water_painted := false
+	for f in ResourceLoader.list_directory(LAND):
+		if not f.begins_with("terrain3d"):
+			continue
+		var r: Resource = load(LAND + "/" + f)
+		var size: int = r.get("region_size")
+		var loc: Vector2i = r.get("location")
+		var hs := (r.get("height_map") as Image).get_data().to_float32_array()
+		var cs := (r.get("control_map") as Image).get_data().to_int32_array()
+		for y in size:
+			var j := loc.y * size + y - int(Z0)
+			if j < 0 or j >= _nz:
+				continue
+			for x in size:
+				var i := loc.x * size + x - int(X0)
+				if i < 0 or i >= _nx:
+					continue
+				var c := cs[y * size + x]
+				# bits: base texture 27-31, overlay 22-26, blend 14-21, auto-paint 0
+				var id := (c >> 27) & 31
+				if (c >> 14) & 255 > 127:
+					id = (c >> 22) & 31
+				if c & 1:
+					id = Paint.WASTE
+				_id[j * _nx + i] = mini(id, Paint.BOOST)
+				_h[j * _nx + i] = hs[y * size + x]
+				water_painted = water_painted or id == Paint.WATER
+	# the converted land stops one short of the far edges
 	for j in _nz:
-		var z := Z0 + j * CELL
-		for i in _nx:
-			_h[j * _nx + i] = _raw_height(X0 + i * CELL, z)
+		_h[j * _nx + _nx - 1] = _h[j * _nx + _nx - 2]
+		_id[j * _nx + _nx - 1] = _id[j * _nx + _nx - 2]
+	for i in _nx:
+		_h[(_nz - 1) * _nx + i] = _h[(_nz - 2) * _nx + i]
+		_id[(_nz - 1) * _nx + i] = _id[(_nz - 2) * _nx + i]
+	for k in _id.size():
+		if test_paint >= 0 and _id[k] == Paint.FAIRWAY and k / _nx < (250 if test_paint == 99 else 230):
+			# 99 lays every special ground out in strips
+			_id[k] = test_paint if test_paint < 99 else [6, 7, 8, 9, 10, 5][clampi((250 - k / _nx) / 16, 0, 5)]
+		if not water_painted and _id[k] == Paint.SAND and _h[k] < -0.75:
+			# land saved before the Water paint existed: the pond was painted as sand
+			var e := Vector2((k % _nx + X0 - 47.0) / 24.0, (k / _nx + Z0 + 185.0) / 31.0)
+			if e.length() < 1.0:
+				_id[k] = Paint.WATER
+	_make_distances()
+	_fill_water()
+	var img := Image.create_empty(_nx, _nz, false, Image.FORMAT_RGB8)
+	for k in _id.size():
+		img.set_pixel(k % _nx, k / _nx, PAINT_COLORS[_id[k]])
+	map_tex = ImageTexture.create_from_image(img)
+
+
+func _make_distances() -> void:
+	# greens, sand and the special grounds sit on top of whatever surrounds them: find that base for each cell
+	var base := _id.duplicate()
+	var far := PackedFloat32Array()
+	far.resize(_id.size())
+	for k in _id.size():
+		var id := _id[k]
+		if id == Paint.ROCK:
+			base[k] = Paint.WASTE
+		far[k] = 0.0 if id in [Paint.ROUGH, Paint.FAIRWAY, Paint.WASTE, Paint.ROCK] else 1e6
+	for dir: int in [1, -1]:
+		for n in _id.size():
+			var k := n if dir == 1 else _id.size() - 1 - n
+			if far[k] == 0.0:
+				continue
+			for o: int in [-dir, -dir * _nx]:
+				var q := k + o
+				if q >= 0 and q < _id.size() and far[q] + 1.0 < far[k]:
+					far[k] = far[q] + 1.0
+					base[k] = base[q]
+	_sd.resize(PAINT_COLORS.size())
+	var lock := Mutex.new()
+	var job := func(id: int) -> void:
+		var src := base if id == Paint.FAIRWAY or id == Paint.WASTE else _id
+		var d := _distance(src, id)
+		lock.lock()
+		_sd[id] = d
+		lock.unlock()
+	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(job, _sd.size()))
+
+
+func _distance(src: PackedByteArray, id: int) -> PackedFloat32Array:
+	# signed distance in metres to the edge of one ground: negative inside, empty if it isn't used
+	if src.find(id) < 0 or id == Paint.ROUGH:
+		return PackedFloat32Array()
+	var n := src.size()
+	var w := _nx
+	var d := PackedFloat32Array()
+	d.resize(n)
+	for k in n:
+		var on := src[k] == id
+		var x := k % w
+		var edge := (x > 0 and (src[k - 1] == id) != on) or (x < w - 1 and (src[k + 1] == id) != on) \
+			or (k >= w and (src[k - w] == id) != on) or (k < n - w and (src[k + w] == id) != on)
+		d[k] = 0.5 if edge else 999.0
+	for k in range(w + 1, n):
+		if k % w == 0 or k % w == w - 1:
+			d[k] = minf(d[k], d[k - w] + 1.0)
+		else:
+			d[k] = minf(d[k], minf(minf(d[k - 1], d[k - w]) + 1.0, minf(d[k - w - 1], d[k - w + 1]) + 1.414))
+	for k in range(n - w - 2, -1, -1):
+		if k % w == 0 or k % w == w - 1:
+			d[k] = minf(d[k], d[k + w] + 1.0)
+		else:
+			d[k] = minf(d[k], minf(minf(d[k + 1], d[k + w]) + 1.0, minf(d[k + w - 1], d[k + w + 1]) + 1.414))
+	for k in n:
+		if src[k] == id:
+			d[k] = -d[k]
+	# round off the one-metre stair-steps left by the brush
+	for pass_n in 2:
+		var o := d.duplicate()
+		for k in range(w + 1, n - w - 1):
+			d[k] = o[k] * 0.4 + (o[k - 1] + o[k + 1] + o[k - w] + o[k + w]) * 0.15
+	return d
+
+
+func _fill_water() -> void:
+	# every painted pool finds its own level from its lowest bank, and its bed is dug out below that
+	_wl.resize(_id.size())
+	_wl.fill(-999.0)
+	var seen := PackedByteArray()
+	seen.resize(_id.size())
+	for start in _id.size():
+		if _id[start] != Paint.WATER or seen[start] == 1:
+			continue
+		var pool := PackedInt32Array([start])
+		seen[start] = 1
+		var rim := 1e6
+		var at := 0
+		while at < pool.size():
+			var k := pool[at]
+			at += 1
+			var x := k % _nx
+			for o: int in [-1, 1, -_nx, _nx]:
+				var q := k + o
+				if q < 0 or q >= _id.size() or (o == -1 and x == 0) or (o == 1 and x == _nx - 1):
+					continue
+				if _id[q] == Paint.WATER:
+					if seen[q] == 0:
+						seen[q] = 1
+						pool.append(q)
+				else:
+					rim = minf(rim, _h[q])
+		var level := rim - 0.12
+		for k in pool:
+			_h[k] = minf(_h[k], level - 0.2 - clampf(-_sd[Paint.WATER][k] * 0.4, 0.0, 2.2))
+			for dz in range(-2, 3):
+				for dx in range(-2, 3):
+					var q := k + dz * _nx + dx
+					if q >= 0 and q < _wl.size():
+						_wl[q] = level
 
 
 # ---------------------------------------------------------------- queries
@@ -186,12 +326,20 @@ func normal(x: float, z: float) -> Vector3:
 	return Vector3(-g.x, 1.0, -g.y).normalized()
 
 
+func water_level(x: float, z: float) -> float:
+	return _wl[clampi(roundi(z - Z0), 0, _nz - 1) * _nx + clampi(roundi(x - X0), 0, _nx - 1)]
+
+
 func surface(x: float, z: float) -> int:
 	if x < X0 + 4.0 or x > X1 - 4.0 or z < Z0 + 4.0 or z > Z1 - 4.0:
 		return Surf.OB
-	_eval(Vector2(x, z))
-	if _dp < 6.0 and height(x, z) < WATER_LEVEL - 0.03:
+	if height(x, z) < water_level(x, z) - 0.03:
 		return Surf.WATER
+	_eval(Vector2(x, z))
+	if _dx < 0.0:
+		var id := _id[roundi(z - Z0) * _nx + roundi(x - X0)]
+		if id >= Paint.ICE:
+			return Surf.ICE + id - Paint.ICE
 	if _db < 0.0:
 		return Surf.BUNKER
 	if _dg < 0.0:
@@ -200,16 +348,16 @@ func surface(x: float, z: float) -> int:
 		return Surf.TEE
 	if _df < 0.0:
 		return Surf.FAIRWAY
+	if _dr < 0.0:
+		return Surf.ROCK
 	if _dw > 0.0:
 		return Surf.WASTE
 	return Surf.ROUGH
 
 
 func in_water(p: Vector3) -> bool:
-	if p.y > WATER_LEVEL or height(p.x, p.z) > WATER_LEVEL:
-		return false
-	_eval(Vector2(p.x, p.z))
-	return _dp < 6.0
+	var level := water_level(p.x, p.z)
+	return p.y <= level and height(p.x, p.z) < level
 
 
 ## how long the grass is here: 0 = mown, 1 = deep rough
@@ -217,11 +365,6 @@ func grass_depth(x: float, z: float) -> float:
 	if surface(x, z) != Surf.ROUGH:
 		return 0.0
 	return _ss(0.0, 9.0, minf(_df, minf(_dg - 1.0, _dt))) * 0.85 + 0.15
-
-
-## outline of the hole for the HUD map: fairway centre line, green, bunkers, pond
-func map_shapes() -> Dictionary:
-	return {"fairway": fair_pts, "fair_r": fair_r, "green": green_e, "bunkers": bunkers, "pond": pond_e}
 
 
 # ---------------------------------------------------------------- helpers
@@ -255,7 +398,7 @@ func _spot(rng: RandomNumberGenerator, ok: Callable, tries := 40) -> Vector2:
 	for i in tries:
 		var p := Vector2(rng.randf_range(X0 + 6.0, X1 - 6.0), rng.randf_range(Z0 + 6.0, Z1 - 6.0))
 		_eval(p)
-		if ok.call():
+		if _dx > 3.0 and ok.call():
 			return p
 	return Vector2.INF
 
@@ -325,28 +468,33 @@ func _build_terrain() -> void:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 
 	# surface masks: signed distances packed into textures so edges stay crisp
-	var w := 512
-	var h := 640
 	var d1 := PackedByteArray()
 	var d2 := PackedByteArray()
-	d1.resize(w * h * 4)
-	d2.resize(w * h * 4)
-	for y in h:
-		var z := Z0 + (y + 0.5) / h * (Z1 - Z0)
-		for x in w:
-			_eval(Vector2(X0 + (x + 0.5) / w * (X1 - X0), z))
-			var o := (y * w + x) * 4
-			d1[o] = int(clampf(0.5 - minf(_df, _dt) / 16.0, 0.0, 1.0) * 255.0)
-			d1[o + 1] = int(clampf(0.5 - _dg / 16.0, 0.0, 1.0) * 255.0)
-			d1[o + 2] = int(clampf(0.5 - _db / 16.0, 0.0, 1.0) * 255.0)
-			d1[o + 3] = int(clampf(0.5 - _dp / 16.0, 0.0, 1.0) * 255.0)
-			d2[o] = int(clampf(0.5 + _dw / 16.0, 0.0, 1.0) * 255.0)
-			d2[o + 1] = int(clampf(_play / 120.0, 0.0, 1.0) * 255.0)
-			d2[o + 3] = 255
+	var d3 := PackedByteArray()
+	d1.resize(_id.size() * 4)
+	d2.resize(_id.size() * 4)
+	d3.resize(_id.size() * 4)
+	for k in _id.size():
+		_eval(Vector2(X0 + k % _nx, Z0 + k / _nx))
+		var o := k * 4
+		d1[o] = _enc(minf(_df, _dt))
+		d1[o + 1] = _enc(_dg)
+		d1[o + 2] = _enc(_db)
+		d1[o + 3] = _enc(_dp)
+		d2[o] = _enc(-_dw)
+		d2[o + 1] = int(clampf(_play / 120.0, 0.0, 1.0) * 255.0)
+		d2[o + 2] = _enc(_dr)
+		d2[o + 3] = 255
+		for i in 4:
+			var sd := _sd[Paint.ICE + i]
+			d3[o + i] = 0 if sd.is_empty() else _enc(sd[k])
 	var mat := _shader_mat("res://shaders/terrain.gdshader")
-	mat.set_shader_parameter("mask", ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, d1)))
-	mat.set_shader_parameter("mask2", ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, d2)))
-	mat.set_shader_parameter("bounds", Vector4(X0, Z0, 1.0 / (X1 - X0), 1.0 / (Z1 - Z0)))
+	mat.set_shader_parameter("mask", ImageTexture.create_from_image(Image.create_from_data(_nx, _nz, false, Image.FORMAT_RGBA8, d1)))
+	mat.set_shader_parameter("mask2", ImageTexture.create_from_image(Image.create_from_data(_nx, _nz, false, Image.FORMAT_RGBA8, d2)))
+	mat.set_shader_parameter("mask3", ImageTexture.create_from_image(Image.create_from_data(_nx, _nz, false, Image.FORMAT_RGBA8, d3)))
+	mat.set_shader_parameter("tee_at", tee_c)
+	mat.set_shader_parameter("flag_dir", (Vector2(pin.x, pin.z) - tee_c).normalized())
+	mat.set_shader_parameter("bounds", Vector4(X0 - 0.5, Z0 - 0.5, 1.0 / _nx, 1.0 / _nz))
 	terrain_mat = mat
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
@@ -354,12 +502,26 @@ func _build_terrain() -> void:
 	add_child(mi)
 
 
+func _enc(d: float) -> int:
+	return int(clampf(0.5 - d / 16.0, 0.0, 1.0) * 255.0)
+
+
 func _build_water() -> void:
-	var pm := PlaneMesh.new()
-	pm.size = Vector2(pond_e.z * 2.0 + 30.0, pond_e.w * 2.0 + 30.0)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.UP)
+	var any := false
+	for k in _wl.size():
+		if _wl[k] < -900.0:
+			continue
+		any = true
+		var c := Vector3(X0 + k % _nx, _wl[k], Z0 + k / _nx)
+		for v: Vector3 in [Vector3(-0.5, 0, -0.5), Vector3(0.5, 0, -0.5), Vector3(0.5, 0, 0.5), Vector3(-0.5, 0, -0.5), Vector3(0.5, 0, 0.5), Vector3(-0.5, 0, 0.5)]:
+			st.add_vertex(c + v)
+	if not any:
+		return
 	var mi := MeshInstance3D.new()
-	mi.mesh = pm
-	mi.position = Vector3(pond_e.x, WATER_LEVEL, pond_e.y)
+	mi.mesh = st.commit()
 	mi.material_override = _shader_mat("res://shaders/water.gdshader")
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
@@ -672,7 +834,7 @@ func _build_grass() -> void:
 		var x := rng.randf_range(-95.0, 105.0)
 		var z := rng.randf_range(Z0 + 10.0, 30.0)
 		_eval(Vector2(x, z))
-		if _df < 0.8 or _dg < 2.6 or _db < 0.5 or _dt < 3.0 or _dp < 2.5:
+		if _dx < 0.8 or _df < 0.8 or _dg < 2.6 or _db < 0.5 or _dt < 3.0 or _dp < 2.5:
 			continue
 		var dry := _dw > 0.0
 		if dry and (rng.randf() > 0.12 or _dw > 14.0):
@@ -739,7 +901,7 @@ func _build_tee_markers() -> void:
 		s.material = _toon(Color(0.85, 0.18, 0.1), 0.5)
 		var mi := MeshInstance3D.new()
 		mi.mesh = s
-		mi.position = Vector3(sx, height(sx, -0.6) + 0.2, -0.6)
+		mi.position = Vector3(tee_c.x + sx, height(tee_c.x + sx, tee_c.y - 0.6) + 0.2, tee_c.y - 0.6)
 		add_child(mi)
 		var band := CylinderMesh.new()
 		band.top_radius = 0.165

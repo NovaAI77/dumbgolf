@@ -15,14 +15,14 @@ const YD := 1.0936
 const CLUBS := [["Driver", 240.0, 15.0], ["3 Wood", 215.0, 17.0], ["5 Iron", 180.0, 21.0], ["7 Iron", 150.0, 26.0],
 	["9 Iron", 120.0, 32.0], ["Pitching Wedge", 100.0, 38.0], ["Sand Wedge", 70.0, 48.0], ["Putter", 0.0, 0.0]]
 const PUTTER := 7
-# per surface: rough, fairway, green, bunker, water, tee, ob, waste
-const REST := [0.22, 0.32, 0.30, 0.05, 0.0, 0.32, 0.2, 0.36]
-const TANG := [0.45, 0.46, 0.52, 0.15, 0.0, 0.46, 0.5, 0.48]
-const FRIC := [7.0, 5.0, 1.0, 14.0, 20.0, 5.0, 7.0, 5.5]
+# per surface: rough, fairway, green, bunker, water, tee, ob, waste, rock, ice, mud, bouncy, boost
+const REST := [0.22, 0.32, 0.30, 0.05, 0.0, 0.32, 0.2, 0.36, 0.62, 0.34, 0.0, 0.95, 0.35]
+const TANG := [0.45, 0.46, 0.52, 0.15, 0.0, 0.46, 0.5, 0.48, 0.60, 0.97, 0.04, 0.90, 1.05]
+const FRIC := [7.0, 5.0, 1.0, 14.0, 20.0, 5.0, 7.0, 5.5, 4.5, 0.35, 22.0, 3.0, 0.6]
 const LIFT := 0.10            # Magnus force: spin (0..1) x speed
 # natural backspin per club, and how hard each surface grabs a spinning ball
 const BACKSPIN := [0.42, 0.48, 0.60, 0.70, 0.80, 0.90, 1.0, 0.0]
-const GRIP := [0.2, 0.7, 1.0, 0.1, 0.0, 0.7, 0.2, 0.4]
+const GRIP := [0.2, 0.7, 1.0, 0.1, 0.0, 0.7, 0.2, 0.4, 0.3, 0.05, 0.0, 0.2, 0.05]
 const ARC_DOTS := 48
 const FACE_R := 0.065
 
@@ -36,6 +36,8 @@ var ball_faces: Array[Node3D] = []
 var kind := 0                 # which ball from Balls.LIST
 var trick_ready := false      # one trick per shot
 var glide_t := 0.0
+var pads := 0                  # springy bounces left this shot
+var boosted := false
 var skips := 0                # water skips left (Floaty)
 var marker: Node3D
 var arc: MultiMeshInstance3D
@@ -103,6 +105,9 @@ var _start := Vector3.INF
 func _ready() -> void:
 	_setup_input()
 	_setup_world()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--paint="):
+			Course.test_paint = int(a.trim_prefix("--paint="))
 	course = Course.new()
 	add_child(course)
 	course.build()
@@ -319,6 +324,16 @@ func _surf_color(surf: int) -> Color:
 			return Color(0.93, 0.80, 0.52)
 		Course.Surf.WASTE:
 			return Color(0.72, 0.50, 0.28)
+		Course.Surf.ROCK:
+			return Color(0.60, 0.36, 0.22)
+		Course.Surf.ICE:
+			return Color(0.80, 0.95, 1.0)
+		Course.Surf.MUD:
+			return Color(0.25, 0.16, 0.09)
+		Course.Surf.BOUNCE:
+			return Color(1.0, 0.45, 0.72)
+		Course.Surf.BOOST:
+			return Color(1.0, 0.70, 0.15)
 		Course.Surf.WATER:
 			return Color(0.55, 0.85, 0.88)
 	return Color(0.22, 0.42, 0.10)
@@ -627,8 +642,12 @@ func _lie_factor() -> float:
 			# long grass wraps the club: irons and woods suffer far more than wedges
 			var loft: float = CLUBS[club][2]
 			return 1.0 - lie_depth * lerpf(0.5, 0.2, clampf((loft - 15.0) / 33.0, 0.0, 1.0))
-		Course.Surf.WASTE:
+		Course.Surf.WASTE, Course.Surf.ROCK:
 			return 0.85
+		Course.Surf.MUD:
+			return 0.6
+		Course.Surf.ICE:
+			return 0.95
 		Course.Surf.BUNKER:
 			return 0.92 if club == PUTTER - 1 else 0.7
 	return 1.0
@@ -744,6 +763,8 @@ func _launch(err: float) -> void:
 	landed = false
 	trick_ready = club != PUTTER
 	glide_t = 0.0
+	pads = 5
+	boosted = false
 	skips = 3 if Balls.LIST[kind]["id"] == "floaty" else 0
 	tee_cam = ball_pos - _dir() * 5.8 + _right() * 0.9 + Vector3(0, 2.3, 0)
 	shot_dir = _dir()
@@ -843,7 +864,7 @@ func _step(dt: float) -> void:
 	if course.in_water(ball_pos) and skips > 0 and Vector2(ball_vel.x, ball_vel.z).length() > 5.0:
 		# Floaty skims off the surface like a flat stone
 		skips -= 1
-		ball_pos.y = Course.WATER_LEVEL + BALL_R
+		ball_pos.y = course.water_level(ball_pos.x, ball_pos.z) + BALL_R
 		ball_vel = Vector3(ball_vel.x * 0.85, absf(ball_vel.y) * 0.45 + 2.5, ball_vel.z * 0.85)
 		_burst(ball_pos, _surf_color(Course.Surf.WATER), 30, 5.0, 0.07)
 		_say("Skip!", 0.7)
@@ -880,6 +901,16 @@ func _step(dt: float) -> void:
 		rest = minf(rest * float(Balls.LIST[kind]["bounce"]), 0.78)
 		if -vn > 3.0:
 			_burst(ball_pos, _surf_color(surf), int(clampf(-vn * 1.6, 8, 40)), clampf(-vn * 0.25, 1.5, 5.0), 0.045)
+		if surf == Course.Surf.BOUNCE:
+			# bouncy ground throws the ball back up, but not for ever
+			pads -= 1
+			rest = 0.95 if pads >= 0 else 0.3
+			if pads >= 0:
+				vn = minf(vn, -9.0)
+				_say("Boing!", 0.6)
+		elif surf == Course.Surf.MUD:
+			rest = 0.0
+			_say("Plugged!", 1.0)
 		ball_vel = vt * tang - n * vn * rest
 		# the spinning ball bites: backspin checks it (or sucks it back), topspin kicks it on
 		var g: float = GRIP[surf] * clampf(-vn / 14.0, 0.2, 1.0)
@@ -913,6 +944,13 @@ func _roll(dt: float) -> void:
 	if v.length() < 0.12 and absf(spin_b) * float(GRIP[surf]) < 0.25 and slope.length() < fr * 0.8:
 		_stop()
 		return
+	if surf == Course.Surf.BOOST and v.length() > 0.2:
+		# boost strips fling the ball the way it's already going
+		v += v.normalized() * 20.0 * dt
+		v = v.limit_length(30.0)
+		if not boosted:
+			boosted = true
+			_say("Boost!", 0.9)
 	v += slope * dt
 	var sp := v.length()
 	if sp > 0.0:

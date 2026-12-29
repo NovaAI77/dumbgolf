@@ -1,73 +1,92 @@
 [gd_resource type="Terrain3DAssets" format=3]
 
-[ext_resource type="Texture2D" path="res://courses/hole1/rough_color.res" id="1_bgljo"]
-[ext_resource type="Texture2D" path="res://courses/hole1/rough_normal.res" id="2_wclth"]
-[ext_resource type="Texture2D" path="res://courses/hole1/fairway_color.res" id="3_t2y5s"]
-[ext_resource type="Texture2D" path="res://courses/hole1/fairway_normal.res" id="4_0dp8p"]
-[ext_resource type="Texture2D" path="res://courses/hole1/green_color.res" id="5_nolaf"]
-[ext_resource type="Texture2D" path="res://courses/hole1/green_normal.res" id="6_yo5ue"]
-[ext_resource type="Texture2D" path="res://courses/hole1/sand_color.res" id="7_vdsj7"]
-[ext_resource type="Texture2D" path="res://courses/hole1/sand_normal.res" id="8_hdfi0"]
-[ext_resource type="Texture2D" path="res://courses/hole1/wasteland_color.res" id="9_5kd2p"]
-[ext_resource type="Texture2D" path="res://courses/hole1/wasteland_normal.res" id="10_d2yf4"]
-[ext_resource type="Texture2D" path="res://courses/hole1/rock_color.res" id="11_ogcfv"]
-[ext_resource type="Texture2D" path="res://courses/hole1/rock_normal.res" id="12_5kjp7"]
+[ext_resource type="Texture2D" path="res://courses/hole1/rough_color.res" id="1_ogcfv"]
+[ext_resource type="Texture2D" path="res://courses/hole1/rough_normal.res" id="2_5kjp7"]
+[ext_resource type="Texture2D" path="res://courses/hole1/fairway_color.res" id="3_ipygy"]
+[ext_resource type="Texture2D" path="res://courses/hole1/fairway_normal.res" id="4_ssbwo"]
+[ext_resource type="Texture2D" path="res://courses/hole1/green_color.res" id="5_ualai"]
+[ext_resource type="Texture2D" path="res://courses/hole1/green_normal.res" id="6_mbu8r"]
+[ext_resource type="Texture2D" path="res://courses/hole1/sand_color.res" id="7_pdwrs"]
+[ext_resource type="Texture2D" path="res://courses/hole1/sand_normal.res" id="8_ki0d8"]
+[ext_resource type="Texture2D" path="res://courses/hole1/wasteland_color.res" id="9_itjey"]
+[ext_resource type="Texture2D" path="res://courses/hole1/wasteland_normal.res" id="10_1v7ga"]
+[ext_resource type="Texture2D" path="res://courses/hole1/rock_color.res" id="11_r568b"]
+[ext_resource type="Texture2D" path="res://courses/hole1/rock_normal.res" id="12_eromw"]
+[ext_resource type="Texture2D" path="res://courses/hole1/water_color.res" id="13_pafcm"]
+[ext_resource type="Texture2D" path="res://courses/hole1/water_normal.res" id="14_2tj74"]
+[ext_resource type="Texture2D" path="res://courses/hole1/ice_color.res" id="15_yy2vv"]
+[ext_resource type="Texture2D" path="res://courses/hole1/ice_normal.res" id="16_6x4l4"]
+[ext_resource type="Texture2D" path="res://courses/hole1/mud_color.res" id="17_bsemn"]
+[ext_resource type="Texture2D" path="res://courses/hole1/mud_normal.res" id="18_carv5"]
+[ext_resource type="Texture2D" path="res://courses/hole1/bouncy_color.res" id="19_ysssv"]
+[ext_resource type="Texture2D" path="res://courses/hole1/bouncy_normal.res" id="20_xf1xa"]
+[ext_resource type="Texture2D" path="res://courses/hole1/boost_color.res" id="21_dtmg5"]
+[ext_resource type="Texture2D" path="res://courses/hole1/boost_normal.res" id="22_l1xip"]
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ipygy"]
-transparency = 4
-cull_mode = 2
-vertex_color_use_as_albedo = true
-backlight_enabled = true
-backlight = Color(0.5, 0.5, 0.5, 1)
-distance_fade_mode = 1
-distance_fade_min_distance = 128.0
-distance_fade_max_distance = 96.0
-metadata/terrain3d_generated_material = true
-
-[sub_resource type="Terrain3DMeshAsset" id="Terrain3DMeshAsset_ssbwo"]
-generated_type = 1
-height_offset = 0.5
-density = 10.0
-material_override = SubResource("StandardMaterial3D_ipygy")
-last_lod = 0
-last_shadow_lod = 0
-lod0_range = 128.0
-
-[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_ualai"]
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_8jmn1"]
 name = "Rough"
-albedo_texture = ExtResource("1_bgljo")
-normal_texture = ExtResource("2_wclth")
+albedo_texture = ExtResource("1_ogcfv")
+normal_texture = ExtResource("2_5kjp7")
 
-[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_mbu8r"]
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_hw8yw"]
 name = "Fairway"
 id = 1
-albedo_texture = ExtResource("3_t2y5s")
-normal_texture = ExtResource("4_0dp8p")
+albedo_texture = ExtResource("3_ipygy")
+normal_texture = ExtResource("4_ssbwo")
 
-[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_pdwrs"]
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_vkteo"]
 name = "Green"
 id = 2
-albedo_texture = ExtResource("5_nolaf")
-normal_texture = ExtResource("6_yo5ue")
+albedo_texture = ExtResource("5_ualai")
+normal_texture = ExtResource("6_mbu8r")
 
-[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_ki0d8"]
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_bsxgm"]
 name = "Sand"
 id = 3
-albedo_texture = ExtResource("7_vdsj7")
-normal_texture = ExtResource("8_hdfi0")
+albedo_texture = ExtResource("7_pdwrs")
+normal_texture = ExtResource("8_ki0d8")
 
-[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_itjey"]
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_2jueu"]
 name = "Wasteland"
 id = 4
-albedo_texture = ExtResource("9_5kd2p")
-normal_texture = ExtResource("10_d2yf4")
+albedo_texture = ExtResource("9_itjey")
+normal_texture = ExtResource("10_1v7ga")
 
-[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_1v7ga"]
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_ym4g6"]
 name = "Rock"
 id = 5
-albedo_texture = ExtResource("11_ogcfv")
-normal_texture = ExtResource("12_5kjp7")
+albedo_texture = ExtResource("11_r568b")
+normal_texture = ExtResource("12_eromw")
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_4u6pg"]
+name = "Water"
+id = 6
+albedo_texture = ExtResource("13_pafcm")
+normal_texture = ExtResource("14_2tj74")
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_n8moe"]
+name = "Ice"
+id = 7
+albedo_texture = ExtResource("15_yy2vv")
+normal_texture = ExtResource("16_6x4l4")
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_m3fed"]
+name = "Mud"
+id = 8
+albedo_texture = ExtResource("17_bsemn")
+normal_texture = ExtResource("18_carv5")
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_1m7o7"]
+name = "Bouncy"
+id = 9
+albedo_texture = ExtResource("19_ysssv")
+normal_texture = ExtResource("20_xf1xa")
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_fhf0s"]
+name = "Boost"
+id = 10
+albedo_texture = ExtResource("21_dtmg5")
+normal_texture = ExtResource("22_l1xip")
 
 [resource]
-mesh_list = Array[Terrain3DMeshAsset]([SubResource("Terrain3DMeshAsset_ssbwo")])
-texture_list = Array[Terrain3DTextureAsset]([SubResource("Terrain3DTextureAsset_ualai"), SubResource("Terrain3DTextureAsset_mbu8r"), SubResource("Terrain3DTextureAsset_pdwrs"), SubResource("Terrain3DTextureAsset_ki0d8"), SubResource("Terrain3DTextureAsset_itjey"), SubResource("Terrain3DTextureAsset_1v7ga")])
+texture_list = Array[Terrain3DTextureAsset]([SubResource("Terrain3DTextureAsset_8jmn1"), SubResource("Terrain3DTextureAsset_hw8yw"), SubResource("Terrain3DTextureAsset_vkteo"), SubResource("Terrain3DTextureAsset_bsxgm"), SubResource("Terrain3DTextureAsset_2jueu"), SubResource("Terrain3DTextureAsset_ym4g6"), SubResource("Terrain3DTextureAsset_4u6pg"), SubResource("Terrain3DTextureAsset_n8moe"), SubResource("Terrain3DTextureAsset_m3fed"), SubResource("Terrain3DTextureAsset_1m7o7"), SubResource("Terrain3DTextureAsset_fhf0s")])

@@ -156,7 +156,6 @@ func _draw_balls(r: Rect2) -> void:
 func _draw_map(r: Rect2) -> void:
 	# top-down hole map with the ball, the pin and the aim line
 	_panel(r, Color(0.80, 0.62, 0.40))
-	var shapes: Dictionary = game.course.map_shapes()
 	var inner := r.grow(-14)
 	# map world (x, z) into the panel, tee at the bottom and the green at the top
 	var zmin := -312.0
@@ -164,18 +163,10 @@ func _draw_map(r: Rect2) -> void:
 	var s := inner.size.y / (zmax - zmin)
 	var cx := inner.get_center().x - 8.0 * s
 	var to_map := func(p: Vector2) -> Vector2: return Vector2(cx + p.x * s, inner.position.y + (p.y - zmin) * s)
-	var fair: Array[Vector2] = shapes["fairway"]
-	var pts := PackedVector2Array([to_map.call(Vector2(0, 0))])
-	for p in fair:
-		pts.append(to_map.call(p))
-	draw_polyline(pts, Color(0.22, 0.42, 0.10), (shapes["fair_r"] + 13.0) * 2.0 * s, true)
-	draw_polyline(pts, Color(0.38, 0.64, 0.15), shapes["fair_r"] * 2.0 * s, true)
-	var pond: Vector4 = shapes["pond"]
-	_ellipse(to_map.call(Vector2(pond.x, pond.y)), Vector2(pond.z, pond.w) * s, Color(0.2, 0.55, 0.58))
-	var g: Vector4 = shapes["green"]
-	_ellipse(to_map.call(Vector2(g.x, g.y)), Vector2(g.z, g.w) * s, Color(0.46, 0.78, 0.22))
-	for b: Vector4 in shapes["bunkers"]:
-		_ellipse(to_map.call(Vector2(b.x, b.y)), Vector2(b.z, b.w) * s, Color(0.96, 0.86, 0.6))
+	# the painted land itself, one pixel per metre
+	var left := (inner.position.x - cx) / s
+	draw_texture_rect_region(game.course.map_tex, inner, Rect2(left - Course.X0, zmin - Course.Z0, inner.size.x / s, inner.size.y / s))
+	draw_rect(inner, INK, false, 2.0)
 	var bp: Vector3 = game.ball_pos
 	var pin: Vector3 = game.course.pin
 	var bm: Vector2 = to_map.call(Vector2(bp.x, bp.z))
@@ -189,13 +180,3 @@ func _draw_map(r: Rect2) -> void:
 	draw_colored_polygon(PackedVector2Array([pm + Vector2(0, -16), pm + Vector2(10, -12), pm + Vector2(0, -8)]), RED)
 	draw_circle(bm, 5.0, Color.WHITE)
 	draw_arc(bm, 5.0, 0, TAU, 16, INK, 2.0)
-
-
-func _ellipse(c: Vector2, rad: Vector2, col: Color) -> void:
-	var pts := PackedVector2Array()
-	for i in 24:
-		var a := TAU * i / 24.0
-		pts.append(c + Vector2(cos(a) * rad.x, sin(a) * rad.y))
-	draw_colored_polygon(pts, col)
-	pts.append(pts[0])
-	draw_polyline(pts, INK, 1.5)

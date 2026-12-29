@@ -2,6 +2,9 @@ shader_type spatial;
 
 uniform sampler2D mask : filter_linear, repeat_disable;
 uniform sampler2D mask2 : filter_linear, repeat_disable;
+uniform sampler2D mask3 : filter_linear, repeat_disable; // ice, mud, bouncy, boost
+uniform vec2 tee_at = vec2(0.0);
+uniform vec2 flag_dir = vec2(0.0, -1.0);
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 uniform vec4 bounds;
 uniform float putt_grid = 0.0;
@@ -61,7 +64,7 @@ void fragment() {
 	float sb = step(0.5, fract((wpos.x - wpos.z) / 9.0));
 	float diamond = abs(sa - sb);
 	vec3 fair = mix(vec3(0.17, 0.42, 0.08), vec3(0.24, 0.52, 0.11), diamond) * (0.94 + 0.1 * paint);
-	float tee = step(abs(wpos.x), 7.0) * step(abs(wpos.z), 9.0);
+	float tee = step(abs(wpos.x - tee_at.x), 7.0) * step(abs(wpos.z - tee_at.y), 9.0);
 	fair = mix(fair, mix(vec3(0.17, 0.42, 0.08), vec3(0.23, 0.50, 0.11), step(0.5, fract(wpos.x / 1.8))) * (0.94 + 0.1 * paint), tee);
 	float cx = step(0.5, fract(wpos.x / 4.0));
 	float cz = step(0.5, fract(wpos.z / 4.0));
@@ -90,7 +93,7 @@ void fragment() {
 	float dry = smoothstep(0.35, 0.55, m2.r + (n2 - 0.5) * 0.35);
 	col = mix(col, vec3(0.55, 0.50, 0.24), dry * (1.0 - waste) * 0.7);
 	col = mix(col, dirt, waste);
-	col = mix(col, rock, smoothstep(0.32, 0.42, slope) * smoothstep(0.3, 0.6, m2.r));
+	col = mix(col, rock, max(smoothstep(0.32, 0.42, slope) * smoothstep(0.3, 0.6, m2.r), edge(m2.b, 0.02)));
 	// inked edge where the grass meets the dirt
 	col *= 1.0 - 0.6 * (1.0 - smoothstep(0.0, 0.025, abs(m2.r - 0.5)));
 	col = mix(col, fair, edge(m.r, 0.008));
@@ -103,6 +106,25 @@ void fragment() {
 	col *= 1.0 - 0.55 * (1.0 - smoothstep(0.0, 0.018, abs(m.b - 0.5)));
 	col = mix(col, sand, s);
 	col = mix(col, mud, edge(m.a + 0.13, 0.03));
+	// special grounds
+	vec4 m3 = texture(mask3, uv);
+	vec3 ice = mix(vec3(0.55, 0.80, 0.92), vec3(0.85, 0.96, 1.0), paint) * mix(0.72, 1.0, smoothstep(0.01, 0.05, cracks(wpos.xz * 0.35)));
+	vec3 bog = mix(vec3(0.17, 0.10, 0.055), vec3(0.27, 0.17, 0.09), paint);
+	bog = mix(bog, vec3(0.45, 0.36, 0.26), step(0.70, n3));
+	float dot_d = length(fract(wpos.xz / 1.6) - 0.5);
+	vec3 rubber = mix(vec3(1.0, 0.62, 0.82), vec3(0.88, 0.16, 0.50), smoothstep(0.27, 0.30, dot_d));
+	// chevrons that run toward the flag
+	vec2 fr = vec2(dot(wpos.xz, vec2(flag_dir.y, -flag_dir.x)), dot(wpos.xz, flag_dir));
+	float chev = fract((fr.y - abs(fract(fr.x / 3.0) - 0.5) * -3.0) / 2.4 - TIME * 1.6);
+	vec3 boost = mix(vec3(0.95, 0.38, 0.03), vec3(1.0, 0.88, 0.25), step(0.55, chev));
+	vec4 sp = smoothstep(vec4(0.492), vec4(0.508), m3);
+	col = mix(col, ice, sp.r);
+	col = mix(col, bog, sp.g);
+	col = mix(col, rubber, sp.b);
+	col = mix(col, boost, sp.a);
+	vec4 rimv = 1.0 - smoothstep(vec4(0.0), vec4(0.014), abs(m3 - 0.5));
+	col *= 1.0 - 0.6 * max(max(rimv.r, rimv.g), max(rimv.b, rimv.a));
+	s = max(s, max(max(sp.r, sp.g), max(sp.b, sp.a)));
 	// little inked blades drawn on the turf and grit on the dirt, close up only
 	vec2 tc = wpos.xz * 9.0;
 	vec2 ti = floor(tc);
