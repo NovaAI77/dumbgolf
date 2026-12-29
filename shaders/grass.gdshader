@@ -17,7 +17,8 @@ void fragment() {
 	float n1 = texture(noise_tex, wpos.xz * 0.012).r;
 	float n2 = texture(noise_tex, wpos.xz * 0.21).r;
 	vec3 base = mix(vec3(0.055, 0.17, 0.035), vec3(0.12, 0.27, 0.05), n1) * (0.75 + 0.5 * n2);
-	ALBEDO = mix(base * 0.8, base * 1.9 + vec3(0.03, 0.05, 0.0), tip);
+	float cl = texture(noise_tex, wpos.xz * 0.0022 + TIME * vec2(0.004, 0.0025)).r;
+	ALBEDO = mix(base * 0.85, base * 1.7 + vec3(0.02, 0.04, 0.0), tip) * mix(0.68, 1.0, smoothstep(0.38, 0.6, cl));
 	NORMAL = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 	ROUGHNESS = 0.8;
 	SPECULAR = 0.2;

@@ -74,6 +74,7 @@ func build() -> void:
 		_build_grass()
 	_build_flag()
 	_build_tee_markers()
+	_build_backdrop()
 
 
 # ---------------------------------------------------------------- shapes
@@ -282,48 +283,182 @@ func _build_trees() -> void:
 		cols.append(Color(lerpf(0.07, 0.20, g), lerpf(0.24, 0.36, g), lerpf(0.05, 0.07, g)))
 		trees.append(Vector4(x, y + 7.0 * s, z, 3.6 * s))
 
-	# one tree = trunk + a few blobs merged into a canopy
+	# bushes: small canopies sitting on the ground along the tree line
+	var bxf: Array[Transform3D] = []
+	var bcols: Array[Color] = []
+	tries = 0
+	while bxf.size() < 220 and tries < 6000:
+		tries += 1
+		var x := rng.randf_range(X0 + 8.0, X1 - 8.0)
+		var z := rng.randf_range(Z0 + 8.0, Z1 - 8.0)
+		_eval(Vector2(x, z))
+		if _df < 14.0 or _df > 70.0 or _dg < 12.0 or _dp < 5.0 or _dt < 12.0 or _db < 5.0:
+			continue
+		var s := rng.randf_range(0.22, 0.4)
+		bxf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s * 1.3, s, s * 1.3)), Vector3(x, height(x, z) - 4.6 * s, z)))
+		var g := rng.randf()
+		bcols.append(Color(lerpf(0.10, 0.26, g), lerpf(0.28, 0.40, g), lerpf(0.05, 0.08, g)))
+
+	# one tree = trunk + a dark core + a shell of camera-facing leaf cards
+	var blobs: Array[Vector4] = [Vector4(0, 6.2, 0, 3.0), Vector4(1.7, 7.4, 0.6, 2.3), Vector4(-1.5, 7.6, -0.9, 2.4), Vector4(0.2, 9.0, 0.3, 2.2), Vector4(-0.6, 6.0, 1.7, 2.1)]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var blobs: Array[Vector4] = [Vector4(0, 6.2, 0, 3.0), Vector4(1.7, 7.4, 0.6, 2.3), Vector4(-1.5, 7.6, -0.9, 2.4), Vector4(0.2, 9.0, 0.3, 2.2), Vector4(-0.6, 6.0, 1.7, 2.1)]
 	for b in blobs:
 		var sm := SphereMesh.new()
-		sm.radius = b.w
-		sm.height = b.w * 1.8
-		sm.radial_segments = 10 if _web else 16
-		sm.rings = 6 if _web else 9
+		sm.radius = b.w * 0.78
+		sm.height = b.w * 1.4
+		sm.radial_segments = 10
+		sm.rings = 6
 		st.append_from(sm, 0, Transform3D(Basis(), Vector3(b.x, b.y, b.z)))
+	var core := st.commit()
+
+	var centre := Vector3(0, 6.6, 0)
+	var cards := 38 if _web else 64
+	st = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var vi := 0
+	for b in blobs:
+		for i in cards:
+			# even spread over the blob (fibonacci sphere), lower hemisphere thinned out
+			var yy := 1.0 - 2.0 * (i + 0.5) / cards
+			if yy < -0.75:
+				continue
+			var rr := sqrt(1.0 - yy * yy)
+			var th := i * 2.399963
+			var d := Vector3(cos(th) * rr, yy * 0.8, sin(th) * rr)
+			var pos := Vector3(b.x, b.y, b.z) + d * b.w * rng.randf_range(0.82, 1.0)
+			var nrm := (pos - centre).normalized()
+			var r1 := rng.randf()
+			var r2 := rng.randf_range(0.8, 1.25)
+			for c in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]:
+				st.set_normal(nrm)
+				st.set_uv(c)
+				st.set_uv2(Vector2(r1, r2))
+				st.add_vertex(pos)
+			st.add_index(vi)
+			st.add_index(vi + 1)
+			st.add_index(vi + 2)
+			st.add_index(vi)
+			st.add_index(vi + 2)
+			st.add_index(vi + 3)
+			vi += 4
 	var canopy := st.commit()
+
 	var trunk := CylinderMesh.new()
-	trunk.top_radius = 0.28
-	trunk.bottom_radius = 0.5
-	trunk.height = 6.0
+	trunk.top_radius = 0.26
+	trunk.bottom_radius = 0.55
+	trunk.height = 6.4
 	trunk.radial_segments = 8
 	var tmat := StandardMaterial3D.new()
-	tmat.albedo_color = Color(0.16, 0.10, 0.06)
+	tmat.albedo_color = Color(0.13, 0.085, 0.05)
 	tmat.roughness = 1.0
 	trunk.material = tmat
 
+	var leaf_mat := _shader_mat("res://shaders/leaves.gdshader")
+	leaf_mat.set_shader_parameter("leaf_tex", _leaf_texture())
+	var all_xf := xf + bxf
+	var all_cols := cols + bcols
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
 	mm.mesh = canopy
-	mm.instance_count = xf.size()
+	mm.instance_count = all_xf.size()
+	var mc := MultiMesh.new()
+	mc.transform_format = MultiMesh.TRANSFORM_3D
+	mc.use_colors = true
+	mc.mesh = core
+	mc.instance_count = all_xf.size()
+	for i in all_xf.size():
+		mm.set_instance_transform(i, all_xf[i])
+		mm.set_instance_color(i, all_cols[i])
+		mc.set_instance_transform(i, all_xf[i])
+		mc.set_instance_color(i, all_cols[i] * 0.45)
 	var mt := MultiMesh.new()
 	mt.transform_format = MultiMesh.TRANSFORM_3D
 	mt.mesh = trunk
 	mt.instance_count = xf.size()
 	for i in xf.size():
-		mm.set_instance_transform(i, xf[i])
-		mm.set_instance_color(i, cols[i])
 		mt.set_instance_transform(i, xf[i] * Transform3D(Basis(), Vector3(0, 3.0, 0)))
 	var a := MultiMeshInstance3D.new()
 	a.multimesh = mm
-	a.material_override = _shader_mat("res://shaders/foliage.gdshader")
+	a.material_override = leaf_mat
+	a.extra_cull_margin = 6.0
 	add_child(a)
+	var a2 := MultiMeshInstance3D.new()
+	a2.multimesh = mc
+	a2.material_override = _shader_mat("res://shaders/foliage.gdshader")
+	add_child(a2)
 	var b2 := MultiMeshInstance3D.new()
 	b2.multimesh = mt
 	add_child(b2)
+
+
+func _leaf_texture() -> ImageTexture:
+	# a clump of pointed leaves, drawn in code
+	var n := 128
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.5, 0.6, 0.4, 0.0))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	for k in 26:
+		var c := Vector2(0.5, 0.5) + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(0.0, 0.27)
+		var ang := rng.randf() * TAU
+		var ln := rng.randf_range(0.13, 0.2)
+		var wd := rng.randf_range(0.05, 0.075)
+		var br := rng.randf_range(0.6, 1.15)
+		var ax := Vector2.from_angle(ang)
+		var ay := ax.orthogonal()
+		var x0 := maxi(int((c.x - ln) * n), 0)
+		var x1 := mini(int((c.x + ln) * n) + 1, n)
+		var y0 := maxi(int((c.y - ln) * n), 0)
+		var y1 := mini(int((c.y + ln) * n) + 1, n)
+		for y in range(y0, y1):
+			for x in range(x0, x1):
+				var q := Vector2((x + 0.5) / n, (y + 0.5) / n) - c
+				var u := q.dot(ax) / ln
+				var v := q.dot(ay) / wd
+				if absf(u) < 1.0 and absf(v) < 1.0 - u * u:
+					var sh := br * (0.8 + 0.2 * (1.0 - absf(v))) * (0.85 if absf(v) < 0.08 else 1.0)
+					img.set_pixel(x, y, Color(sh * 0.95, sh, sh * 0.8, 1.0))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+func _build_backdrop() -> void:
+	# two rings of far hills so the horizon isn't empty
+	var cols: Array[Color] = [Color(0.075, 0.19, 0.075), Color(0.13, 0.23, 0.22)]
+	for layer in 2:
+		var r0 := 300.0 + layer * 230.0
+		var seg := 120
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var ring: Array[PackedVector3Array] = []
+		for i in seg + 1:
+			var a := TAU * i / seg
+			var d := Vector3(cos(a), 0, sin(a))
+			var nz := _n1.get_noise_2d(cos(a) * 260.0 + layer * 500.0, sin(a) * 260.0)
+			var nz2 := _n2.get_noise_2d(cos(a) * 160.0, sin(a) * 160.0 + layer * 90.0)
+			var peak := 34.0 + layer * 42.0 + nz * 30.0 + nz2 * 9.0
+			ring.append(PackedVector3Array([d * r0 + Vector3(0, -6, 0), d * (r0 + 70.0) + Vector3(0, peak * 0.62, 0), d * (r0 + 170.0) + Vector3(0, peak, 0), d * (r0 + 260.0) + Vector3(0, peak * 0.3, 0)]))
+		for i in seg:
+			for k in 3:
+				var p00 := ring[i][k]
+				var p01 := ring[i][k + 1]
+				var p10 := ring[i + 1][k]
+				var p11 := ring[i + 1][k + 1]
+				for v in [p00, p10, p01, p10, p11, p01]:
+					st.add_vertex(v)
+		st.generate_normals()
+		var m := StandardMaterial3D.new()
+		m.albedo_color = cols[layer]
+		m.roughness = 1.0
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var mi := MeshInstance3D.new()
+		mi.mesh = st.commit()
+		mi.material_override = m
+		mi.position = Vector3(0, 0, -140)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
 
 
 func _build_grass() -> void:

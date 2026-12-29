@@ -53,6 +53,7 @@ var cam_look := Vector3.ZERO
 var _shot_path := ""
 var _frames := 0
 var _auto := false
+var _pose := -1.0
 
 
 func _ready() -> void:
@@ -73,6 +74,13 @@ func _ready() -> void:
 	cam.far = 900.0
 	add_child(cam)
 	cam.make_current()
+	if not OS.has_feature("web"):
+		var ca := CameraAttributesPractical.new()
+		ca.dof_blur_far_enabled = true
+		ca.dof_blur_far_distance = 170.0
+		ca.dof_blur_far_transition = 260.0
+		ca.dof_blur_amount = 0.05
+		cam.attributes = ca
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	hud = Control.new()
@@ -86,6 +94,11 @@ func _ready() -> void:
 			_shot_path = a.trim_prefix("--shot=")
 		if a == "--auto":
 			_auto = true
+		if a.begins_with("--pose="):
+			_pose = float(a.trim_prefix("--pose="))
+	if _shot_path != "":
+		# capture mode only (needs --fixed-fps): skip drawing until the last frames
+		RenderingServer.render_loop_enabled = false
 	_new_hole()
 	_snap_camera()
 
@@ -122,9 +135,9 @@ func _action(action: String, keys: Array, buttons: Array = [], axis := -1, axis_
 func _setup_world() -> void:
 	var web := OS.has_feature("web")
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-38.0, 140.0, 0.0)
-	sun.light_color = Color(1.0, 0.95, 0.84)
-	sun.light_energy = 1.35
+	sun.rotation_degrees = Vector3(-31.0, 112.0, 0.0)
+	sun.light_color = Color(1.0, 0.92, 0.78)
+	sun.light_energy = 1.55
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.directional_shadow_max_distance = 260.0
@@ -149,12 +162,12 @@ func _setup_world() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.9
+	env.ambient_light_energy = 0.75
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_white = 6.0
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.62, 0.76, 0.9)
-	env.fog_density = 0.0011
+	env.fog_light_color = Color(0.5, 0.66, 0.85)
+	env.fog_density = 0.0006
 	env.fog_aerial_perspective = 0.5
 	env.fog_sky_affect = 0.0
 	env.adjustment_enabled = true
@@ -167,6 +180,7 @@ func _setup_world() -> void:
 		env.ssao_enabled = true
 		env.ssao_intensity = 2.2
 		env.ssil_enabled = true
+		env.ssr_enabled = true
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -395,7 +409,7 @@ func _fire(err: float) -> void:
 		err *= 1.4
 	state = State.SWINGING
 	marker.visible = false
-	golfer.swing(_launch.bind(err))
+	golfer.swing(_launch.bind(err), club == PUTTER)
 
 
 func _launch(err: float) -> void:
@@ -546,7 +560,7 @@ func _process(delta: float) -> void:
 				_update_aim()
 		State.POWER:
 			meter += 0.8 * delta
-			golfer.set_backswing(minf(meter, 1.0))
+			golfer.set_backswing(minf(meter, 1.0) * (0.3 if club == PUTTER else 1.0))
 			if meter >= 1.12:
 				power = 1.12
 				state = State.ACCURACY
@@ -574,6 +588,10 @@ func _process(delta: float) -> void:
 		return
 	if _shot_path != "":
 		_frames += 1
+		if _pose >= 0.0:
+			golfer.set_backswing(_pose)
+		if _frames == 34:
+			RenderingServer.render_loop_enabled = true
 		if _frames == 40:
 			get_viewport().get_texture().get_image().save_png(_shot_path)
 			get_tree().quit()
