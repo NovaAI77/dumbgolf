@@ -17,7 +17,7 @@ const CLUBS := [["Driver", 240.0, 15.0], ["3 Wood", 215.0, 17.0], ["5 Iron", 180
 const PUTTER := 7
 # per surface: rough, fairway, green, bunker, water, tee, ob, waste, rock, ice, mud, bouncy, boost
 const REST := [0.22, 0.32, 0.30, 0.05, 0.0, 0.32, 0.2, 0.36, 0.62, 0.34, 0.0, 0.95, 0.35]
-const TANG := [0.45, 0.46, 0.52, 0.15, 0.0, 0.46, 0.5, 0.48, 0.60, 0.97, 0.04, 0.90, 1.05]
+const TANG := [0.45, 0.46, 0.52, 0.15, 0.0, 0.46, 0.5, 0.48, 0.60, 0.97, 0.04, 0.34, 1.15]
 const FRIC := [7.0, 5.0, 1.0, 14.0, 20.0, 5.0, 7.0, 5.5, 4.5, 0.35, 22.0, 3.0, 0.6]
 const LIFT := 0.10            # Magnus force: spin (0..1) x speed
 # natural backspin per club, and how hard each surface grabs a spinning ball
@@ -95,6 +95,7 @@ var _frames := 0
 var _auto := false
 var _pose := -1.0
 var _trick_at := -1
+var _club_pick := -1
 var _aim_off := 0.0
 var _close := false
 var _flow := -1
@@ -152,6 +153,8 @@ func _ready() -> void:
 			cam_mode = int(a.trim_prefix("--cam=")) as Cam
 		if a.begins_with("--aim="):
 			_aim_off = float(a.trim_prefix("--aim="))
+		if a.begins_with("--club="):
+			_club_pick = int(a.trim_prefix("--club="))
 		if a.begins_with("--ball="):
 			_pick_ball(int(a.trim_prefix("--ball=")))
 		if a.begins_with("--trick="):
@@ -560,6 +563,8 @@ func _setup_shot() -> void:
 			if CLUBS[i][1] <= pin_dist + 8.0:
 				club = i
 				break
+	if _club_pick >= 0:
+		club = _club_pick
 	chip = clampf(pin_dist * 1.35 / 70.0, 0.12, 1.0)
 	putt_max = clampf(pin_dist * 1.6, 4.0, 45.0)
 	meter = 0.0
@@ -946,7 +951,7 @@ func _roll(dt: float) -> void:
 		return
 	if surf == Course.Surf.BOOST and v.length() > 0.2:
 		# boost strips fling the ball the way it's already going
-		v += v.normalized() * 20.0 * dt
+		v += v.normalized() * 34.0 * dt
 		v = v.limit_length(30.0)
 		if not boosted:
 			boosted = true

@@ -41,6 +41,7 @@ Test switches, after `--` (all read in `scripts/main.gd`):
 | `--shot=PATH.png` | saves one picture at address, then quits; add `--fixed-fps 60` before the `--` |
 | `--shot=PATH --flow=240,430` | plays a full-power drive and saves `PATH_240.png` and so on at those frames; wind is off |
 | `--ball=0..5`, `--trick=FRAME` | picks a ball; uses its trick at that frame |
+| `--club=0..7` | picks a club, driver to putter |
 | `--cam=0..3`, `--at=X,Z`, `--aim=RADIANS` | flight camera; start position; aim offset from the flag |
 | `--paint=5..10` | test: plays the fairway as another ground; 99 lays them all out in strips |
 | `--close`, `--front`, `--pose=0..1`, `--zoom` | close-up; from the front (with `--close`); wind-up amount; aim zoom |
@@ -98,7 +99,8 @@ Only land inside x -160..160, z -340..60 is played. The game does not show hand-
 - **Renderer is Compatibility (OpenGL) on purpose.** The look was tuned for it; Forward+ came out paler.
 - **Ink outlines read the screen**, so see-through things are drawn after them. That is why the grass is marked transparent.
 - **Terrain3D 1.1.0 crashes** if `data_directory` is changed on a terrain that is already loaded.
-- **The `terrain3d*.res` files in `courses/hole1` are the owner's hand sculpting.** Never regenerate or overwrite them.
+- **The `terrain3d*.res` files in `courses/hole1` hold hole 1's land.** The owner may sculpt them by hand:
+  check for his changes first, and only edit them when he asks.
 - **The robot uses `models/robot_golfer.scn`, not `robot.fbx`.** It was re-skinned so the legs stay put, the lower bowl
   leans and the dome spins. To redo it: `tools/rig/dump.gd`, then `fix_robot.py /tmp/robdata/`, then `build.gd`.
   Those scripts use `/tmp`, so change the paths on Windows. `fix.py` was for an older golfer that isn't in the game.
