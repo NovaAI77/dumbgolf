@@ -1,8 +1,8 @@
 extends SceneTree
 # Rebuilds the model's mesh with the cleaned skin weights and saves it as a ready-to-use scene.
 func _init():
-	var d := "/tmp/rigdata/"
-	var n: Node = (load("res://models/neon.fbx") as PackedScene).instantiate()
+	var d := "/tmp/robdata/"
+	var n: Node = (load("res://models/robot.fbx") as PackedScene).instantiate()
 	var mi: MeshInstance3D = n.find_children("*", "MeshInstance3D", true, false)[0]
 	var old: ArrayMesh = mi.mesh
 	var a := old.surface_get_arrays(0)
@@ -14,5 +14,5 @@ func _init():
 	m.surface_set_name(0, old.surface_get_name(0))
 	mi.mesh = m
 	var ps := PackedScene.new()
-	print("pack ", ps.pack(n), " save ", ResourceSaver.save(ps, "res://models/neon_fixed.scn"))
+	print("pack ", ps.pack(n), " save ", ResourceSaver.save(ps, "res://models/robot_golfer.scn"))
 	quit()

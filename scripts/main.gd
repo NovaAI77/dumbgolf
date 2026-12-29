@@ -23,6 +23,9 @@ var hud: Control
 var ball: MeshInstance3D
 var ball_dot: MeshInstance3D
 var marker: Node3D
+var ball_face: Node3D
+var ball_roll := 0.0
+const FACE_R := 0.065
 
 var state := State.AIM
 var club := 0
@@ -200,6 +203,20 @@ func _build_ball() -> void:
 	ball = MeshInstance3D.new()
 	ball.mesh = s
 	add_child(ball)
+	if ResourceLoader.exists("res://models/ball.glb"):
+		# the screaming ball: a face that always looks at the camera (the model has no back)
+		var inner := (load("res://models/ball.glb") as PackedScene).instantiate() as Node3D
+		var box := AABB()
+		for n in inner.find_children("*", "MeshInstance3D", true, false):
+			box = box.merge((n as MeshInstance3D).get_aabb()) if box.size != Vector3.ZERO else (n as MeshInstance3D).get_aabb()
+		var k := 2.0 / maxf(box.size.x, 0.001)
+		inner.scale = Vector3.ONE * k
+		inner.position = -box.get_center() * k
+		inner.position.z = -box.position.z * k - 0.35
+		ball_face = Node3D.new()
+		ball_face.add_child(inner)
+		add_child(ball_face)
+		ball.mesh = null
 	# small constant-size dot so the ball is always easy to follow in the air
 	var gt := GradientTexture2D.new()
 	gt.fill = GradientTexture2D.FILL_RADIAL
@@ -434,7 +451,7 @@ func _launch(err: float) -> void:
 		side_dir = _right()
 		curve = err * 5.0 * power
 		rolling = false
-		ball_dot.visible = true
+		ball_dot.visible = ball_face == null
 	state = State.FLIGHT
 
 
@@ -563,7 +580,7 @@ func _process(delta: float) -> void:
 				_update_aim()
 		State.POWER:
 			meter += 0.8 * delta
-			golfer.set_backswing(minf(meter, 1.0) * (0.3 if club == PUTTER else 1.0))
+			golfer.set_backswing(minf(meter, 1.0) * (0.12 if club == PUTTER else 1.0))
 			if meter >= 1.12:
 				power = 1.12
 				state = State.ACCURACY
@@ -577,6 +594,7 @@ func _process(delta: float) -> void:
 				_setup_shot()
 	ball.position = ball_pos
 	_update_camera(delta)
+	_update_ball_face(delta)
 	hud.queue_redraw()
 	if _auto:
 		# self-play for automated checks: taps swing on a timer
@@ -598,6 +616,33 @@ func _process(delta: float) -> void:
 		if _frames == 40:
 			get_viewport().get_texture().get_image().save_png(_shot_path)
 			get_tree().quit()
+
+
+func _update_ball_face(delta: float) -> void:
+	if ball_face == null:
+		return
+	var moving := state == State.FLIGHT
+	# grows with distance so the face stays readable while it flies
+	var dist := cam.position.distance_to(ball_pos)
+	var r := maxf(FACE_R, dist * 0.016) if moving and not rolling else FACE_R
+	if state == State.HOLED:
+		r = FACE_R * 0.6
+	var cur := ball_face.scale.x
+	r = lerpf(cur, r, 1.0 - exp(-delta * 10.0)) if cur > 0.001 else r
+	ball_face.scale = Vector3.ONE * r
+	ball_face.position = ball_pos + Vector3(0, r - BALL_R, 0)
+	var to_cam := cam.position - ball_face.position
+	if to_cam.length() > 0.05:
+		# model's face is +Z, look_at points -Z, so look away from the camera
+		ball_face.look_at(ball_face.position - to_cam, Vector3.UP)
+	if moving:
+		if rolling:
+			ball_roll += ball_vel.length() * delta / FACE_R * 0.5
+		else:
+			ball_roll = sin(flight_t * 31.0) * 0.22
+	else:
+		ball_roll = lerp_angle(ball_roll, 0.0, 1.0 - exp(-delta * 6.0))
+	ball_face.rotate_object_local(Vector3.BACK, ball_roll)
 
 
 func _camera_goal() -> Array:

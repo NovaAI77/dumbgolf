@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cvli1pa0cu5g8"
-path="res://.godot/imported/golfer_2.png-f4ed2ed250a204524448b4f3a3923c40.ctex"
+uid="uid://cx1r00ivy4cli"
+path="res://.godot/imported/robot_0.png-837d8372e8ff9730e9e45cd839bf5e6b.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "7b2f65c271bb8bd2777b8504f19e0e27"
+"md5": "66d17ac732bace892ca042e30e9dbc87"
 }
 
 [deps]
 
-source_file="res://models/golfer_2.png"
-dest_files=["res://.godot/imported/golfer_2.png-f4ed2ed250a204524448b4f3a3923c40.ctex"]
+source_file="res://models/robot_0.png"
+dest_files=["res://.godot/imported/robot_0.png-837d8372e8ff9730e9e45cd839bf5e6b.ctex"]
 
 [params]
 

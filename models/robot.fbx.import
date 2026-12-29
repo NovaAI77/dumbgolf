@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://dasmq7dlhovvy"
-path="res://.godot/imported/golfer.fbx-f243a845b29a8d0656199ce573fffacf.scn"
+uid="uid://b0bd78ph38mbv"
+path="res://.godot/imported/robot.fbx-a8b0f6f1803bb06506f5ce7cc204d85a.scn"
 
 [deps]
 
-source_file="res://models/golfer.fbx"
-dest_files=["res://.godot/imported/golfer.fbx-f243a845b29a8d0656199ce573fffacf.scn"]
+source_file="res://models/robot.fbx"
+dest_files=["res://.godot/imported/robot.fbx-a8b0f6f1803bb06506f5ce7cc204d85a.scn"]
 
 [params]
 

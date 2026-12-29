@@ -1,8 +1,8 @@
 extends SceneTree
 func _init():
-	var out := "/tmp/rigdata/"
+	var out := "/tmp/robdata/"
 	DirAccess.make_dir_recursive_absolute(out)
-	var n: Node = (load("res://models/neon.fbx") as PackedScene).instantiate()
+	var n: Node = (load("res://models/robot.fbx") as PackedScene).instantiate()
 	var mi: MeshInstance3D = n.find_children("*", "MeshInstance3D", true, false)[0]
 	var sk: Skeleton3D = n.find_children("*", "Skeleton3D", true, false)[0]
 	var mesh: ArrayMesh = mi.mesh

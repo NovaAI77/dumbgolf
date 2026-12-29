@@ -17,6 +17,16 @@ var _club: Node3D
 var _on_impact := Callable()
 var _putt_tween: Tween
 
+# robot golfer: no swing animation, the whole top half spins on the legs
+const WIND_UP := 5.2          # radians it winds back at full power (about 300 degrees)
+const EXTRA_TURNS := 2        # full spins before the club meets the ball
+var _robot := false
+var _sk: Skeleton3D
+var _spine := -1
+var _spine_axis := Vector3.UP
+var _spin := 0.0
+var _spin_tween: Tween
+
 
 func _ready() -> void:
 	_model = _load_model()
@@ -24,6 +34,10 @@ func _ready() -> void:
 		push_warning("No golfer model found")
 		return
 	add_child(_model)
+	if _robot:
+		_setup_robot()
+		_attach_club.call_deferred()
+		return
 	_fix_materials()
 	var players := _model.find_children("*", "AnimationPlayer", true, false)
 	if players.size() > 0:
@@ -40,7 +54,54 @@ func _ready() -> void:
 	_attach_club.call_deferred()
 
 
+func _setup_robot() -> void:
+	_sk = _model.find_children("*", "Skeleton3D", true, false)[0]
+	var hand := Vector3.ZERO
+	for i in _sk.get_bone_count():
+		var nm := _sk.get_bone_name(i)
+		if nm.ends_with("Spine"):
+			_spine = i
+		if nm.ends_with("RightHand"):
+			hand = (_sk.global_transform * _sk.get_bone_global_rest(i)).origin - _model.global_position
+	# world "up" as seen from inside the spine bone, so the spin stays level
+	var up_s := (_sk.global_transform.basis.inverse() * Vector3.UP).normalized()
+	_spine_axis = (_sk.get_bone_global_rest(_spine).basis.inverse() * up_s).normalized()
+	# faces down the fairway with the club held out to its right, where the ball sits
+	var club_len := 1.0
+	var reach := sqrt(maxf(club_len * club_len - hand.y * hand.y, 0.04))
+	var radius := Vector2(hand.x, hand.z).length() + reach
+	_model.rotation.y = PI
+	_model.position = Vector3(-radius, 0, 0)
+
+
+func _set_spin(a: float) -> void:
+	_spin = a
+	if _sk and _spine >= 0:
+		_sk.set_bone_pose_rotation(_spine, _sk.get_bone_rest(_spine).basis.get_rotation_quaternion() * Quaternion(_spine_axis, a))
+
+
+func _robot_swing(on_impact: Callable, putt: bool) -> void:
+	if _spin_tween:
+		_spin_tween.kill()
+	var from := _spin
+	# impact happens each time the angle is a whole number of turns
+	var hit := 0.0 if putt else TAU * EXTRA_TURNS
+	var d1 := hit - from
+	var t1 := 0.22 if putt else 0.5 + 0.09 * d1 / TAU
+	var d2 := 0.6 * d1 if putt else TAU * 3.0
+	var t2 := 3.0 * d2 * t1 / (2.0 * d1) if d1 > 0.01 else 0.3
+	_spin_tween = create_tween()
+	_spin_tween.tween_method(_set_spin, from, hit, t1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	_spin_tween.tween_callback(on_impact)
+	_spin_tween.tween_method(_set_spin, hit, hit + d2, t2).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	if putt:
+		_spin_tween.tween_method(_set_spin, hit + d2, 0.0, 0.5).set_trans(Tween.TRANS_SINE)
+
+
 func _load_model() -> Node3D:
+	if ResourceLoader.exists("res://models/robot_golfer.scn"):
+		_robot = true
+		return (load("res://models/robot_golfer.scn") as PackedScene).instantiate() as Node3D
 	if not OS.has_feature("web"):
 		var path := OS.get_executable_path().get_base_dir().path_join("models/golfer.glb")
 		if FileAccess.file_exists(path):
@@ -105,7 +166,8 @@ func _attach_club() -> void:
 	for i in sk.get_bone_count():
 		if sk.get_bone_name(i).ends_with("RightHandMiddle1"):
 			grip = (sk.global_transform * sk.get_bone_global_pose(i)).origin
-	var target := global_position + Vector3(0, 0.02, 0)
+	# rest the club head just behind the ball so the ball stays in view
+	var target := global_position + Vector3(0, 0.02, 0) + global_transform.basis.z * 0.11
 	# -Z runs down the shaft to the ball, +Y (the toe of the club) points away from the golfer.
 	# looking_at gives a clean, unscaled basis (the skeleton itself is scaled x100)
 	_club.global_transform = Transform3D(Basis(), grip).looking_at(target, global_transform.basis.x)
@@ -222,11 +284,17 @@ func _add_simple_club(length: float) -> void:
 
 ## 0 = at address, 1 = top of the backswing
 func set_backswing(t: float) -> void:
+	if _robot:
+		_set_spin(-WIND_UP * clampf(t, 0.0, 1.0))
+		return
 	_pose_at(T_TOP * clampf(t, 0.0, 1.0))
 
 
 ## Plays the swing from wherever the backswing got to; calls `on_impact` as the club meets the ball.
 func swing(on_impact: Callable, putt := false) -> void:
+	if _robot:
+		_robot_swing(on_impact, putt)
+		return
 	if _anim == null or _clip == "":
 		on_impact.call()
 		return
@@ -252,6 +320,11 @@ func _process(_delta: float) -> void:
 
 
 func reset_pose() -> void:
+	if _robot:
+		if _spin_tween:
+			_spin_tween.kill()
+		_set_spin(0.0)
+		return
 	_on_impact = Callable()
 	if _putt_tween:
 		_putt_tween.kill()
