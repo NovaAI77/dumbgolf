@@ -1029,6 +1029,8 @@ func _update_blur(delta: float) -> void:
 
 func _camera_goal() -> Array:
 	var d := _dir()
+	if _close and OS.get_cmdline_user_args().has("--front"):
+		return [ball_pos + d * 1.7 + _right() * 0.6 + Vector3(0, 1.2, 0), ball_pos - _right() * 0.9 + Vector3(0, 0.85, 0)]
 	if _close:
 		return [ball_pos - d * 2.4 + _right() * 1.8 + Vector3(0, 1.3, 0), ball_pos - _right() * 0.7 + Vector3(0, 0.8, 0)]
 	if impact_cam:
