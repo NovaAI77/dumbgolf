@@ -940,7 +940,7 @@ func _draw_tracer(delta: float) -> void:
 		var p := pts[i]
 		var d := (pts[mini(i + 1, pts.size() - 1)] - pts[maxi(i - 1, 0)]).normalized()
 		var to_cam := (cam.position - p).normalized()
-		var w := clampf(cam.position.distance_to(p) * 0.004, 0.012, 0.9)
+		var w := clampf(cam.position.distance_to(p) * 0.004 * tan(deg_to_rad(cam.fov * 0.5)) / 0.466, 0.012, 0.9)
 		var side := d.cross(to_cam).normalized() * w
 		var a := tracer_fade * (0.25 + 0.75 * float(i) / pts.size())
 		var c := Color(1.0, 0.95, 0.75, a)
@@ -957,7 +957,7 @@ func _update_ball_face(delta: float) -> void:
 	var moving := state == State.FLIGHT
 	# grows with distance so the face stays readable while it flies
 	var dist := cam.position.distance_to(ball_pos)
-	var r := maxf(FACE_R, dist * 0.022) if moving and not rolling else FACE_R
+	var r := maxf(FACE_R, dist * 0.022 * tan(deg_to_rad(cam.fov * 0.5)) / 0.466) if moving and not rolling else FACE_R
 	if state == State.HOLED:
 		r = FACE_R * 0.6
 	var cur := ball_face.scale.x
