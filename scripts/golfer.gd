@@ -100,11 +100,97 @@ func _attach_club() -> void:
 	att.bone_idx = bone
 	_club = Node3D.new()
 	att.add_child(_club)
-	var hand := (sk.global_transform * sk.get_bone_global_pose(bone)).origin
+	# grip sits in the palm (knuckle bone), not at the wrist
+	var grip := (sk.global_transform * sk.get_bone_global_pose(bone)).origin
+	for i in sk.get_bone_count():
+		if sk.get_bone_name(i).ends_with("RightHandMiddle1"):
+			grip = (sk.global_transform * sk.get_bone_global_pose(i)).origin
 	var target := global_position + Vector3(0, 0.02, 0)
+	# -Z runs down the shaft to the ball, +Y (the toe of the club) points away from the golfer.
 	# looking_at gives a clean, unscaled basis (the skeleton itself is scaled x100)
-	_club.global_transform = Transform3D(Basis(), hand).looking_at(target, Vector3.UP)
-	var length := hand.distance_to(target)
+	_club.global_transform = Transform3D(Basis(), grip).looking_at(target, global_transform.basis.x)
+	var length := grip.distance_to(target)
+	if not _add_club_model(length):
+		_add_simple_club(length)
+
+
+func _add_club_model(length: float) -> bool:
+	# Fits models/club.glb to the hands whichever way the model happens to be lying.
+	if not ResourceLoader.exists("res://models/club.glb"):
+		return false
+	var scene := (load("res://models/club.glb") as PackedScene).instantiate() as Node3D
+	var meshes := scene.find_children("*", "MeshInstance3D", true, false)
+	if meshes.size() == 0:
+		return false
+	var mi := meshes[0] as MeshInstance3D
+	var verts: PackedVector3Array = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var step := maxi(verts.size() / 6000, 1)
+	var pts: Array[Vector3] = []
+	var mean := Vector3.ZERO
+	for i in range(0, verts.size(), step):
+		pts.append(verts[i])
+		mean += verts[i]
+	mean /= pts.size()
+	# long axis of the club (power iteration on the spread of its points)
+	var axis := mi.get_aabb().size.normalized()
+	for it in 12:
+		var acc := Vector3.ZERO
+		for p in pts:
+			var q := p - mean
+			acc += q * q.dot(axis)
+		axis = acc.normalized()
+	var lo := 1e9
+	var hi := -1e9
+	for p in pts:
+		var t := (p - mean).dot(axis)
+		lo = minf(lo, t)
+		hi = maxf(hi, t)
+	# the head is the end that sticks out sideways from the shaft
+	var span := hi - lo
+	var off_lo := Vector3.ZERO
+	var off_hi := Vector3.ZERO
+	var mid := Vector3.ZERO
+	var nmid := 0
+	for p in pts:
+		var t := (p - mean).dot(axis)
+		if t > lo + span * 0.35 and t < lo + span * 0.65:
+			mid += p - axis * (p - mean).dot(axis)
+			nmid += 1
+	mid /= maxi(nmid, 1)
+	var n_lo := 0
+	var n_hi := 0
+	for p in pts:
+		var t := (p - mean).dot(axis)
+		var perp := (p - axis * t) - mid
+		if t < lo + span * 0.06:
+			off_lo += perp
+			n_lo += 1
+		elif t > hi - span * 0.06:
+			off_hi += perp
+			n_hi += 1
+	off_lo /= maxi(n_lo, 1)
+	off_hi /= maxi(n_hi, 1)
+	var toe := off_hi
+	var butt := mid + axis * lo
+	if off_lo.length() > off_hi.length():
+		axis = -axis
+		toe = off_lo
+		butt = mid - axis * hi
+	toe = (toe - axis * toe.dot(axis)).normalized()
+	# hands hold it a little below the butt end; scale so the head reaches the ball
+	var hold := 0.15
+	var s := length / (span * (1.0 - hold))
+	var ez := -axis
+	var ey := toe
+	var ex := ey.cross(ez).normalized()
+	var fit := Basis(ex, ey, ez).transposed()
+	var origin := butt + axis * span * hold
+	scene.transform = Transform3D(fit.scaled(Vector3.ONE * s), -(fit * origin) * s)
+	_club.add_child(scene)
+	return true
+
+
+func _add_simple_club(length: float) -> void:
 	var shaft := CylinderMesh.new()
 	shaft.top_radius = 0.011
 	shaft.bottom_radius = 0.008
@@ -114,11 +200,11 @@ func _attach_club() -> void:
 	sm.metallic = 0.9
 	sm.roughness = 0.25
 	shaft.material = sm
-	var s := MeshInstance3D.new()
-	s.mesh = shaft
-	s.rotation.x = PI / 2.0
-	s.position.z = -(length - 0.14) / 2.0
-	_club.add_child(s)
+	var sh := MeshInstance3D.new()
+	sh.mesh = shaft
+	sh.rotation.x = PI / 2.0
+	sh.position.z = -(length - 0.14) / 2.0
+	_club.add_child(sh)
 	var head := SphereMesh.new()
 	head.radius = 0.06
 	head.height = 0.085

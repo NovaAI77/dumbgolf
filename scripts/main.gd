@@ -54,6 +54,7 @@ var _shot_path := ""
 var _frames := 0
 var _auto := false
 var _pose := -1.0
+var _close := false
 
 
 func _ready() -> void:
@@ -94,6 +95,8 @@ func _ready() -> void:
 			_shot_path = a.trim_prefix("--shot=")
 		if a == "--auto":
 			_auto = true
+		if a == "--close":
+			_close = true
 		if a.begins_with("--pose="):
 			_pose = float(a.trim_prefix("--pose="))
 	if _shot_path != "":
@@ -599,6 +602,8 @@ func _process(delta: float) -> void:
 
 func _camera_goal() -> Array:
 	var d := _dir()
+	if _close:
+		return [ball_pos - d * 2.4 + _right() * 1.6 + Vector3(0, 1.3, 0), ball_pos - _right() * 0.6 + Vector3(0, 0.9, 0)]
 	if state == State.FLIGHT or state == State.SETTLE or state == State.HOLED:
 		var back := 4.5 if rolling or state != State.FLIGHT else 9.0
 		var up := 2.0 if rolling or state != State.FLIGHT else 3.2
