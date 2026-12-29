@@ -79,9 +79,11 @@ func _draw() -> void:
 	_text(Vector2(48, sz.y - 76), "To pin: %s" % ds, 24)
 	_text(Vector2(48, sz.y - 42), "Lie: %s%s" % [Course.SURF_NAMES[game.lie], "  %d%%" % roundi(game._lie_factor() * 100.0) if game._lie_factor() < 0.995 else ""], 24)
 
+	_draw_balls(Rect2(sz.x - 444, sz.y - 196, 420, 172))
+
 	# controls
 	if st == game.State.AIM:
-		_text(Vector2(0, 48), "A/D aim (Shift = fine)   W/S club   Z zoom   C camera   Space swing   R restart", 20, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, sz.x, 6)
+		_text(Vector2(0, 48), "A/D aim (Shift = fine)   W/S club   B or 1-6 ball   Z zoom   C camera   Space swing   R restart", 20, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, sz.x, 6)
 
 	# spin control while the ball is in the air
 	if st == game.State.FLIGHT and not game.rolling and not game.landed and not putting:
@@ -95,6 +97,9 @@ func _draw() -> void:
 		draw_circle(bc + sp.limit_length(40), 10, RED)
 		draw_arc(bc + sp.limit_length(40), 10, 0, TAU, 20, INK, 2.5, true)
 		_text(Vector2(0, sz.y - 30), "HOLD W/A/S/D TO ADD SPIN", 22, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, sz.x, 7)
+
+	if game.trick_open():
+		_text(Vector2(0, sz.y - 180), "SPACE: %s!" % String(Balls.LIST[game.kind]["trick"]).to_upper(), 40, GOLD, HORIZONTAL_ALIGNMENT_CENTER, sz.x, 10)
 
 	# swing meter
 	if st <= game.State.SWINGING and not game.impact_cam:
@@ -130,6 +135,22 @@ func _draw() -> void:
 		for i in lines.size():
 			_text(Vector2(0, yy), lines[i].to_upper(), 84 if i == 0 else 34, GOLD if i == 0 else Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, sz.x, 14 if i == 0 else 8)
 			yy += 76
+
+
+func _draw_balls(r: Rect2) -> void:
+	_panel(r)
+	var b: Dictionary = Balls.LIST[game.kind]
+	for i in Balls.LIST.size():
+		var on: bool = i == game.kind
+		var c := r.position + Vector2(48 + i * 65, 40)
+		var rad := 25.0 if on else 18.0
+		draw_circle(c, rad, Balls.LIST[i]["color"])
+		draw_arc(c, rad, 0, TAU, 32, RED if on else INK, 5.0 if on else 3.0, true)
+		_text(c + Vector2(-20, 7), str(i + 1), 20, Color.WHITE if i == 2 else INK, HORIZONTAL_ALIGNMENT_CENTER, 40)
+	_text(r.position + Vector2(24, 102), String(b["name"]).to_upper(), 30, RED)
+	_text(r.position + Vector2(190, 100), b["about"], 20)
+	_text(r.position + Vector2(24, 134), "%s: %s" % [b["trick"], b["does"]], 21)
+	_text(r.position + Vector2(24, 160), "Press Space in the air, once a shot", 17, Color(INK, 0.7))
 
 
 func _draw_map(r: Rect2) -> void:

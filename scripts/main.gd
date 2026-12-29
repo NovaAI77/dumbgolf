@@ -16,9 +16,9 @@ const CLUBS := [["Driver", 240.0, 15.0], ["3 Wood", 215.0, 17.0], ["5 Iron", 180
 	["9 Iron", 120.0, 32.0], ["Pitching Wedge", 100.0, 38.0], ["Sand Wedge", 70.0, 48.0], ["Putter", 0.0, 0.0]]
 const PUTTER := 7
 # per surface: rough, fairway, green, bunker, water, tee, ob, waste
-const REST := [0.22, 0.42, 0.36, 0.05, 0.0, 0.42, 0.2, 0.45]
-const TANG := [0.50, 0.78, 0.72, 0.15, 0.0, 0.78, 0.5, 0.75]
-const FRIC := [7.0, 2.4, 1.0, 14.0, 20.0, 2.4, 7.0, 3.5]
+const REST := [0.22, 0.32, 0.30, 0.05, 0.0, 0.32, 0.2, 0.36]
+const TANG := [0.45, 0.46, 0.52, 0.15, 0.0, 0.46, 0.5, 0.48]
+const FRIC := [7.0, 5.0, 1.0, 14.0, 20.0, 5.0, 7.0, 5.5]
 const LIFT := 0.10            # Magnus force: spin (0..1) x speed
 # natural backspin per club, and how hard each surface grabs a spinning ball
 const BACKSPIN := [0.42, 0.48, 0.60, 0.70, 0.80, 0.90, 1.0, 0.0]
@@ -32,6 +32,11 @@ var cam: Camera3D
 var hud: Control
 var ball: Node3D
 var ball_face: Node3D
+var ball_faces: Array[Node3D] = []
+var kind := 0                 # which ball from Balls.LIST
+var trick_ready := false      # one trick per shot
+var glide_t := 0.0
+var skips := 0                # water skips left (Floaty)
 var marker: Node3D
 var arc: MultiMeshInstance3D
 var tracer: MeshInstance3D
@@ -87,6 +92,8 @@ var _shot_path := ""
 var _frames := 0
 var _auto := false
 var _pose := -1.0
+var _trick_at := -1
+var _aim_off := 0.0
 var _close := false
 var _flow := -1
 var _flows: Array[int] = []
@@ -138,6 +145,12 @@ func _ready() -> void:
 			_flow = _flows[0]
 		if a.begins_with("--cam="):
 			cam_mode = int(a.trim_prefix("--cam=")) as Cam
+		if a.begins_with("--aim="):
+			_aim_off = float(a.trim_prefix("--aim="))
+		if a.begins_with("--ball="):
+			_pick_ball(int(a.trim_prefix("--ball=")))
+		if a.begins_with("--trick="):
+			_trick_at = int(a.trim_prefix("--trick="))
 		if a.begins_with("--at="):
 			var xz := a.trim_prefix("--at=").split(",")
 			_start = Vector3(float(xz[0]), 0, float(xz[1]))
@@ -160,6 +173,7 @@ func _setup_input() -> void:
 	var rb := InputEventMouseButton.new()
 	rb.button_index = MOUSE_BUTTON_RIGHT
 	InputMap.action_add_event("zoom", rb)
+	_action("ball", [KEY_B], [JOY_BUTTON_X])
 	_action("camera", [KEY_C], [JOY_BUTTON_RIGHT_SHOULDER])
 	_action("restart", [KEY_R], [JOY_BUTTON_Y])
 	var mb := InputEventMouseButton.new()
@@ -322,47 +336,106 @@ func _unshaded(c: Color) -> StandardMaterial3D:
 func _build_ball() -> void:
 	ball = Node3D.new()
 	add_child(ball)
-	if ResourceLoader.exists("res://models/ball.glb"):
-		# the screaming ball: a face that always looks at the camera (the model has no back)
-		var inner := (load("res://models/ball.glb") as PackedScene).instantiate() as Node3D
-		var box := AABB()
-		var first := true
-		for n in inner.find_children("*", "MeshInstance3D", true, false):
-			var mi := n as MeshInstance3D
-			box = mi.get_aabb() if first else box.merge(mi.get_aabb())
-			first = false
-			var m := mi.mesh.surface_get_material(0) as BaseMaterial3D
-			if m:
-				m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
-				m.specular_mode = BaseMaterial3D.SPECULAR_TOON
-				m.metallic = 0.0
-		var k := 2.0 / maxf(box.size.x, 0.001)
-		inner.scale = Vector3.ONE * k
-		inner.position = -box.get_center() * k
-		inner.position.z = -box.position.z * k - 0.35
-		ball_face = Node3D.new()
-		ball_face.add_child(inner)
-		# the model is only a front half: give it a dimpled back so it can tumble
-		var hs := SphereMesh.new()
-		hs.radius = 0.97
-		hs.height = 0.97
-		hs.is_hemisphere = true
-		var hm := ShaderMaterial.new()
-		hm.shader = load("res://shaders/dimples.gdshader")
-		hs.material = hm
-		var hmi := MeshInstance3D.new()
-		hmi.mesh = hs
-		hmi.rotation.x = -PI / 2.0
-		hmi.position.z = -0.3
-		ball_face.add_child(hmi)
-		add_child(ball_face)
-	else:
-		var s := SphereMesh.new()
-		s.radius = BALL_R
-		s.height = BALL_R * 2.0
-		var mi := MeshInstance3D.new()
-		mi.mesh = s
-		ball.add_child(mi)
+	for b in Balls.LIST:
+		var own := "res://models/ball_%s.glb" % b["id"]
+		var has_own := ResourceLoader.exists(own)
+		var f := _ball_model(own if has_own else "res://models/ball.glb", Color.WHITE if has_own else b["color"] as Color)
+		f.visible = false
+		add_child(f)
+		ball_faces.append(f)
+	_pick_ball(kind)
+
+
+func _ball_model(path: String, tint: Color) -> Node3D:
+	# scaled to radius 1, face toward +Z
+	var root := Node3D.new()
+	var inner := (load(path) as PackedScene).instantiate() as Node3D
+	root.add_child(inner)
+	var box := AABB()
+	var first := true
+	for n in inner.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		box = mi.get_aabb() if first else box.merge(mi.get_aabb())
+		first = false
+		var src := mi.mesh.surface_get_material(0) as BaseMaterial3D
+		if src:
+			var m := src.duplicate() as BaseMaterial3D
+			m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+			m.specular_mode = BaseMaterial3D.SPECULAR_TOON
+			m.metallic = 0.0
+			m.albedo_color = tint
+			mi.material_override = m
+	var k := 2.0 / maxf(maxf(box.size.x, box.size.y), 0.001)
+	inner.scale = Vector3.ONE * k
+	inner.position = -box.get_center() * k
+	if box.size.z > box.size.x * 0.8:
+		return root
+	# only a front half came out of Meshy: give it a dimpled back so it can tumble
+	inner.position.z = -box.position.z * k - 0.35
+	var hs := SphereMesh.new()
+	hs.radius = 0.97
+	hs.height = 0.97
+	hs.is_hemisphere = true
+	var hm := ShaderMaterial.new()
+	hm.shader = load("res://shaders/dimples.gdshader")
+	hm.set_shader_parameter("tint", Vector3(tint.r, tint.g, tint.b))
+	hs.material = hm
+	var hmi := MeshInstance3D.new()
+	hmi.mesh = hs
+	hmi.rotation.x = -PI / 2.0
+	hmi.position.z = -0.3
+	root.add_child(hmi)
+	return root
+
+
+func _pick_ball(i: int) -> void:
+	kind = posmod(i, Balls.LIST.size())
+	for j in ball_faces.size():
+		ball_faces[j].visible = j == kind
+	if ball_face:
+		ball_faces[kind].transform = ball_face.transform
+	ball_face = ball_faces[kind]
+
+
+func trick_open() -> bool:
+	return trick_ready and state == State.FLIGHT and flight_t > 0.15 and not impact_cam and (not landed or bool(Balls.LIST[kind]["late"]))
+
+
+func _trick() -> void:
+	var b := Balls.LIST[kind]
+	trick_ready = false
+	_say(String(b["trick"]) + "!", 1.1)
+	_burst(ball_pos, b["color"], 24, 5.0, 0.05)
+	shake = maxf(shake, 0.06)
+	match String(b["id"]):
+		"screamer":
+			ball_vel += shot_dir * 13.0 + Vector3.UP * 5.0
+		"boinger":
+			rolling = false
+			ball_vel = Vector3(ball_vel.x, maxf(ball_vel.y, 0.0) + 13.0, ball_vel.z) + shot_dir * 2.0
+		"boomer":
+			rolling = false
+			ball_pos.y += 0.1
+			var keep := maxf(Vector2(ball_vel.x, ball_vel.z).length(), 12.0)
+			ball_vel = shot_dir.rotated(Vector3.UP, randf_range(-0.22, 0.22)) * maxf(keep * 0.72, 20.0) + Vector3.UP * 12.0
+			_burst(ball_pos, Color(1.0, 0.55, 0.08), 50, 11.0, 0.14)
+			_burst(ball_pos, Color(0.12, 0.10, 0.10), 40, 7.0, 0.18)
+			shake = 0.3
+		"dizzy":
+			var to_pin := course.pin - ball_pos
+			var want := atan2(-to_pin.x, -to_pin.z)
+			var now := atan2(-ball_vel.x, -ball_vel.z)
+			ball_vel = ball_vel.rotated(Vector3.UP, clampf(angle_difference(now, want), -0.7, 0.7))
+			spin_s = 0.0
+		"gummy":
+			ball_vel = Vector3(ball_vel.x * 0.04, -30.0, ball_vel.z * 0.04)
+			spin_b = 0.0
+			spin_s = 0.0
+		"floaty":
+			glide_t = 1.3
+			ball_vel.y = maxf(ball_vel.y, 1.5)
+	if not landed:
+		_park_land_cam()
 
 
 func _build_marker() -> void:
@@ -431,6 +504,8 @@ func _new_hole() -> void:
 	var a := rng.randf() * TAU
 	var sp := rng.randf_range(0.0, 5.0)
 	wind = Vector3(cos(a), 0, sin(a)) * sp
+	if _flow > 0:
+		wind = Vector3.ZERO
 	ball_pos = course.tee + Vector3(0, BALL_R, 0)
 	if _start != Vector3.INF:
 		ball_pos = _start
@@ -461,7 +536,7 @@ func _setup_shot() -> void:
 	lie_depth = course.grass_depth(ball_pos.x, ball_pos.z) * randf_range(0.55, 1.0)
 	var to_pin := course.pin - ball_pos
 	pin_dist = Vector2(to_pin.x, to_pin.z).length()
-	aim_yaw = atan2(to_pin.x, -to_pin.z)
+	aim_yaw = atan2(to_pin.x, -to_pin.z) + _aim_off
 	if lie == Course.Surf.GREEN:
 		club = PUTTER
 	else:
@@ -536,7 +611,7 @@ func _trajectory(p: Vector3, v: Vector3, back: float, side: float) -> PackedVect
 	var pts := PackedVector3Array([p])
 	var dt := 1.0 / 30.0
 	for i in 900:
-		var rel := v - wind
+		var rel := v - wind * float(Balls.LIST[kind]["wind"])
 		v += (Vector3(0, -G, 0) - KD * rel.length() * rel + _magnus(v, back, side)) * dt
 		back *= 1.0 - 0.05 * dt
 		p += v * dt
@@ -560,7 +635,7 @@ func _lie_factor() -> float:
 
 
 func _launch_velocity(p: float, yaw: float) -> Vector3:
-	var sp: float = club_speed[club] * pow(p * (chip if club == PUTTER - 1 else 1.0), 0.6) * _lie_factor()
+	var sp: float = club_speed[club] * pow(p * (chip if club == PUTTER - 1 else 1.0), 0.6) * _lie_factor() * float(Balls.LIST[kind]["dist"])
 	var loft := deg_to_rad(CLUBS[club][2])
 	var d := Vector3(sin(yaw), 0, -cos(yaw))
 	return d * cos(loft) * sp + Vector3.UP * sin(loft) * sp
@@ -592,6 +667,11 @@ func _say(text: String, t := 2.5) -> void:
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo:
+		var num: int = e.physical_keycode - KEY_1
+		if state == State.AIM and num >= 0 and num < Balls.LIST.size():
+			_pick_ball(num)
+			_update_aim()
+			return
 		if e.physical_keycode == KEY_F11:
 			var w := get_window()
 			w.mode = Window.MODE_WINDOWED if w.mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
@@ -604,6 +684,10 @@ func _unhandled_input(e: InputEvent) -> void:
 		cam_mode = ((cam_mode + 1) % Cam.size()) as Cam
 		_cut = state != State.AIM
 		_say(CAM_NAMES[cam_mode], 0.9)
+		return
+	if e.is_action_pressed("ball") and state == State.AIM:
+		_pick_ball(kind + 1)
+		_update_aim()
 		return
 	if e.is_action_pressed("club_up") and state == State.AIM:
 		club = maxi(club - 1, 0)
@@ -622,6 +706,9 @@ func _unhandled_input(e: InputEvent) -> void:
 			state = State.ACCURACY
 		State.ACCURACY:
 			_fire(clampf(meter / 0.14, -1.0, 1.0))
+		State.FLIGHT:
+			if trick_open():
+				_trick()
 		State.HOLED:
 			_new_hole()
 
@@ -655,6 +742,9 @@ func _launch(err: float) -> void:
 			_skip.append(i)
 	flight_t = 0.0
 	landed = false
+	trick_ready = club != PUTTER
+	glide_t = 0.0
+	skips = 3 if Balls.LIST[kind]["id"] == "floaty" else 0
 	tee_cam = ball_pos - _dir() * 5.8 + _right() * 0.9 + Vector3(0, 2.3, 0)
 	shot_dir = _dir()
 	tracer_pts = PackedVector3Array([ball_pos])
@@ -680,14 +770,20 @@ func _launch(err: float) -> void:
 		_burst(ball_pos, _surf_color(lie), 26, 4.5 * power + 1.0, 0.03)
 		rolling = false
 		# where it is going to come down: park a camera there to watch it land
-		var path := _trajectory(ball_pos, ball_vel, spin_b, spin_s)
-		var land := path[path.size() - 1]
-		flight_est = path.size() / 30.0
-		if land.distance_to(ball_pos) > 70.0:
-			var side := -1.0 if spin_s > 0.0 else 1.0
-			land_cam = land + shot_dir * 30.0 + _right() * side * 16.0
-			land_cam.y = maxf(course.height(land_cam.x, land_cam.z), land.y) + 6.0
+		flight_est = _park_land_cam()
 	state = State.FLIGHT
+
+
+func _park_land_cam() -> float:
+	# puts the TV camera where the ball is due to come down; returns the seconds until it does
+	var path := _trajectory(ball_pos, ball_vel, spin_b, spin_s)
+	var land := path[path.size() - 1]
+	land_cam = Vector3.INF
+	if land.distance_to(last_pos) > 70.0:
+		var side := -1.0 if spin_s > 0.0 else 1.0
+		land_cam = land + shot_dir * 30.0 + _right() * side * 16.0
+		land_cam.y = maxf(course.height(land_cam.x, land_cam.z), land.y) + 6.0
+	return path.size() / 30.0
 
 
 # ---------------------------------------------------------------- ball
@@ -696,14 +792,15 @@ func _physics_process(delta: float) -> void:
 	if state != State.FLIGHT:
 		return
 	flight_t += delta
-	if not rolling and not landed and club != PUTTER and spin_added < 0.9:
+	if not rolling and not landed and club != PUTTER and spin_added < 0.9 * float(Balls.LIST[kind]["spin"]):
+		var steer := 0.8 * float(Balls.LIST[kind]["spin"])
 		# spin control: work the ball while it's in the air
 		var fb := Input.get_axis("club_up", "club_down")
 		var lr := Input.get_axis("aim_left", "aim_right")
 		if absf(fb) + absf(lr) > 0.1:
-			spin_b = clampf(spin_b + fb * 0.8 * delta, -0.8, 1.5)
-			spin_s = clampf(spin_s + lr * 0.8 * delta, -1.4, 1.4)
-			spin_added += 0.8 * delta
+			spin_b = clampf(spin_b + fb * steer * delta, -0.8, maxf(1.5, steer))
+			spin_s = clampf(spin_s + lr * steer * delta, -maxf(1.4, steer), maxf(1.4, steer))
+			spin_added += steer * delta
 	for i in 4:
 		if state == State.FLIGHT:
 			_step(delta / 4.0)
@@ -720,8 +817,12 @@ func _step(dt: float) -> void:
 	if rolling:
 		_roll(dt)
 		return
-	var rel := ball_vel - wind
-	ball_vel += (Vector3(0, -G, 0) - KD * rel.length() * rel + _magnus(ball_vel, spin_b, spin_s)) * dt
+	var rel := ball_vel - wind * float(Balls.LIST[kind]["wind"])
+	var grav := G
+	if glide_t > 0.0:
+		glide_t -= dt
+		grav = G * 0.35 if ball_vel.y < 0.0 else G * 0.7
+	ball_vel += (Vector3(0, -grav, 0) - KD * rel.length() * rel + _magnus(ball_vel, spin_b, spin_s)) * dt
 	spin_b *= 1.0 - 0.05 * dt
 	ball_pos += ball_vel * dt
 	if not hit_something:
@@ -739,6 +840,16 @@ func _step(dt: float) -> void:
 				_say(course.obstacle_names[i], 1.5)
 				break
 	var h := course.height(ball_pos.x, ball_pos.z)
+	if course.in_water(ball_pos) and skips > 0 and Vector2(ball_vel.x, ball_vel.z).length() > 5.0:
+		# Floaty skims off the surface like a flat stone
+		skips -= 1
+		ball_pos.y = Course.WATER_LEVEL + BALL_R
+		ball_vel = Vector3(ball_vel.x * 0.85, absf(ball_vel.y) * 0.45 + 2.5, ball_vel.z * 0.85)
+		_burst(ball_pos, _surf_color(Course.Surf.WATER), 30, 5.0, 0.07)
+		_say("Skip!", 0.7)
+		if _flow > 0:
+			print("SKIP")
+		return
 	if course.in_water(ball_pos):
 		_burst(ball_pos, _surf_color(Course.Surf.WATER), 60, 9.0, 0.09)
 		_hazard("Splash!  +1 stroke")
@@ -751,6 +862,10 @@ func _step(dt: float) -> void:
 	if surf == Course.Surf.OB:
 		_hazard("Out of bounds  +1 stroke")
 		return
+	if Balls.LIST[kind]["bounce"] == 0.0:
+		_burst(ball_pos, Balls.LIST[kind]["color"], 30, 3.0, 0.05)
+		_stop()
+		return
 	var n := course.normal(ball_pos.x, ball_pos.z)
 	var vn := ball_vel.dot(n)
 	if vn < 0.0:
@@ -762,6 +877,7 @@ func _step(dt: float) -> void:
 			# long grass swallows the bounce
 			rest = lerpf(0.30, 0.03, deep)
 			tang = lerpf(0.62, 0.18, deep)
+		rest = minf(rest * float(Balls.LIST[kind]["bounce"]), 0.78)
 		if -vn > 3.0:
 			_burst(ball_pos, _surf_color(surf), int(clampf(-vn * 1.6, 8, 40)), clampf(-vn * 0.25, 1.5, 5.0), 0.045)
 		ball_vel = vt * tang - n * vn * rest
@@ -811,12 +927,16 @@ func _roll(dt: float) -> void:
 
 
 func _stop() -> void:
+	if _flow > 0:
+		print("STOP %s %.0f yd, %.0f yd to pin, %s" % [Balls.LIST[kind]["id"], last_pos.distance_to(ball_pos) * YD, ball_pos.distance_to(course.pin) * YD, Course.SURF_NAMES[course.surface(ball_pos.x, ball_pos.z)]])
 	ball_vel = Vector3.ZERO
 	state = State.SETTLE
 	settle_t = 1.4
 
 
 func _hazard(text: String) -> void:
+	if _flow > 0:
+		print("STOP %s %s" % [Balls.LIST[kind]["id"], text])
 	strokes += 1
 	_say(text, 2.5)
 	ball_pos = last_pos
@@ -884,6 +1004,9 @@ func _process(delta: float) -> void:
 		# self-play for automated checks: taps swing on a timer
 		_frames += 1
 		if _frames % 45 == 0:
+			if state == State.AIM:
+				_pick_ball(kind + 1)
+				_update_aim()
 			var ev := InputEventAction.new()
 			ev.action = "swing"
 			ev.pressed = true
@@ -894,7 +1017,7 @@ func _process(delta: float) -> void:
 	if _shot_path != "" and _flow > 0:
 		# capture a scripted full-power drive at frame _flow (needs --fixed-fps 60)
 		_frames += 1
-		if _frames == 10 or _frames == 85 or _frames == 137:
+		if _frames == 10 or _frames == 85 or _frames == 137 or _frames == _trick_at:
 			var ev := InputEventAction.new()
 			ev.action = "swing"
 			ev.pressed = true
